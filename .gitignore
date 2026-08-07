@@ -1,0 +1,28 @@
+# Secrets and real config — never commit
+.env
+config/config.yaml
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+.venv/
+venv/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+htmlcov/
+.coverage
+.coverage.*
+
+# Reports and scan output (contain live infrastructure data — don't commit)
+reports/
+*.log
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store

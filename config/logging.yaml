@@ -1,0 +1,30 @@
+version: 1
+disable_existing_loggers: false
+
+formatters:
+  standard:
+    format: "%(asctime)s [%(levelname)s] %(name)s: %(message)s"
+
+handlers:
+  console:
+    class: logging.StreamHandler
+    level: INFO
+    formatter: standard
+    stream: ext://sys.stdout
+  file:
+    class: logging.handlers.RotatingFileHandler
+    level: DEBUG
+    formatter: standard
+    filename: "sentinel.log"
+    maxBytes: 5242880 # 5 MB
+    backupCount: 3
+
+root:
+  level: INFO
+  handlers: [console, file]
+
+loggers:
+  sentinel:
+    level: DEBUG
+    handlers: [console, file]
+    propagate: false

@@ -1,0 +1,51 @@
+# Sentinel configuration
+# Copy this file to config.yaml and fill in your own values.
+# config.yaml is gitignored — never commit it.
+
+# Targets to monitor. Sentinel queries Shodan for each hostname/IP/CIDR listed here,
+# unless netbox.enabled is true, in which case targets are pulled from NetBox instead
+# and this list is used only as a fallback/supplement.
+targets:
+  - example.com
+  - 203.0.113.0/24
+
+# NetBox integration (optional) — reconciles discovered assets against your
+# known inventory instead of relying solely on the static targets list above.
+netbox:
+  enabled: false
+  url: "https://netbox.example.com"
+  # token is read from NETBOX_TOKEN in .env, not from this file
+
+# Report output
+reports:
+  output_dir: "./reports"
+  format: markdown # markdown | json | both
+
+# CVE lookups against discovered services/banners
+cve_lookup:
+  enabled: true
+  source: "nvd" # nvd | vulners
+
+# SSL/TLS certificate expiry monitoring
+ssl_monitor:
+  enabled: true
+  warn_days_before_expiry: 21
+
+# Prometheus metrics exporter (planned — see ADR-003 and docs/Roadmap.md)
+prometheus:
+  enabled: false
+  listen_address: "0.0.0.0"
+  listen_port: 9877
+
+# Discord webhook notifications (planned — see docs/Roadmap.md)
+discord:
+  enabled: false
+  # webhook URL is read from DISCORD_WEBHOOK in .env, not from this file
+  notify_on:
+    - new_asset
+    - new_open_port
+    - cert_expiring
+    - new_cve
+
+logging:
+  config_file: "config/logging.yaml"
