@@ -6,7 +6,7 @@ Internal module reference. This documents the Python API for contributors and fo
 
 ### `ShodanClient(api_key: str)`
 
-Thin wrapper around the [`shodan`](https://pypi.org/project/shodan/) SDK.
+Read-only Shodan REST client built on `requests` (since v0.3.0; the `shodan` SDK is no longer a dependency). It has explicit timeouts, bounded retries with jitter, a 1 req/s rate limit, a response size cap and no redirects. Its errors never contain URLs or the key.
 
 ```python
 from sentinel.shodan_client import ShodanClient
@@ -16,10 +16,23 @@ result = client.lookup_host("203.0.113.10")
 ```
 
 #### `lookup_host(ip: str) -> HostResult`
-Returns exposure data for a single IP: open ports, service banners, detected products/versions, and any Shodan-tagged vulnerabilities.
+Returns what Shodan has indexed for a single IP: services (port, transport, product, version), Shodan-tagged CVE ids with CVSS scores where available, per-service `seen_at`, the host's `last_update`, and a SHA-256 of each raw banner (the banner itself is not kept). Raises `NotIndexedError` if Shodan has no record and `ShodanClientError` on any other failure.
 
-#### `search(query: str) -> list[HostResult]`
-Runs a raw Shodan search query and returns matching hosts. Use sparingly — search queries consume query credits faster than host lookups.
+#### `search(query: str, limit: int = 100) -> list[HostResult]`
+Runs a Shodan search query and returns matching hosts, first page only (at most 100 matches). Consumes query credits. Use sparingly.
+
+## `sentinel.scope`
+
+`parse_ip(raw)` accepts a single IPv4/IPv6 address. `parse_scope_target(raw)` additionally requires a public, globally routable address (inventory admission). Both raise `ScopeError`.
+
+## `sentinel.scan`
+
+### `run_scan(targets, lookup, *, deadline_s=900) -> ScanResult`
+Looks up every target with the injected `lookup` callable and records one `AssetStatus` per target (`observed`, `no_data` or `error`).
+
+## `sentinel.store`
+
+SQLite inventory and history: `open_db`, `add_asset`/`update_asset`/`list_assets`/`remove_asset`, `begin_scan`/`save_scan`/`load_scan`/`list_scans`/`history`, `backup`/`restore`, `prune`, `scan_lock`. See [Data](Data.md).
 
 ## `sentinel.reports`
 
@@ -34,9 +47,10 @@ Same, but machine-readable JSON — useful for feeding into other tooling.
 Shared dataclasses used across modules:
 
 - `Asset` — a target being monitored (hostname/IP, optional NetBox device ID)
-- `HostResult` — raw Shodan findings for one asset
-- `Finding` — a single actionable item (new open port, expiring cert, matched CVE)
-- `ScanResult` — the full output of one scan run: a list of `Asset`s, their `HostResult`s, and derived `Finding`s
+- `HostResult` — what the provider indexed for one asset
+- `AssetStatus` — one asset's lookup outcome in one scan (`observed` / `no_data` / `error`)
+- `Finding` — a single actionable item (matched CVE, not indexed, lookup error)
+- `ScanResult` — the full output of one scan run: `Asset`s, `HostResult`s, `AssetStatus`es and derived `Finding`s
 
 ## `sentinel.config`
 
@@ -56,7 +70,7 @@ Builds a `ScanResult` from the bundled synthetic dataset. Makes no network calls
 ## `sentinel.web`
 
 ### `create_app(settings: RuntimeSettings) -> WSGI app`
-Standard WSGI callable serving `GET /healthz` and `GET /`. `sentinel-web` runs it with `wsgiref`; any WSGI server can host it.
+Standard WSGI callable serving `GET /healthz` and `GET /`. In live mode it raises `ConfigError` unless bound to loopback, and serves stored history read-only from `SENTINEL_DB`. `sentinel-web` runs it with `wsgiref`; any WSGI server can host it.
 
 ## Planned modules
 
