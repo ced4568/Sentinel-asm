@@ -10,7 +10,12 @@ API directly with `requests` (no SDK) so that every request has:
   honouring `Retry-After` up to a cap;
 - no redirects (a redirect would carry the API key elsewhere);
 - sanitized errors: exception messages contain the HTTP status or exception
-  class name only, never a URL, response body or the key.
+  class name only, never a URL, response body or the key;
+- an optional scan budget (`deadline_s`): throttle waits, retry delays and
+  socket timeouts are all capped by the time left, and the response read is
+  abandoned once the budget is spent. Residual: DNS resolution is not bounded
+  by `requests`, and one blocked socket read can overrun by at most its own
+  timeout, which is itself capped by the budget left when the request began.
 
 Shodan only accepts the key as a `key` query parameter, so urllib3's DEBUG
 request log line would contain it. This module raises that logger to WARNING.
@@ -21,6 +26,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import math
 import random
 import time
 from collections.abc import Callable
@@ -47,6 +53,7 @@ MAX_RESPONSE_BYTES = 10 * 1024 * 1024
 SEARCH_PAGE_SIZE = 100
 
 _RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
+DEADLINE_EXCEEDED = "scan deadline exceeded"
 
 
 class ShodanClientError(Exception):
@@ -123,6 +130,7 @@ class ShodanClient:
         clock: Callable[[], float] = time.monotonic,
         max_retries: int = MAX_RETRIES,
         min_interval: float = MIN_INTERVAL_S,
+        deadline_s: float | None = None,
     ):
         if not api_key:
             raise ShodanClientError("Shodan API key is empty")
@@ -134,27 +142,42 @@ class ShodanClient:
         self._max_retries = max_retries
         self._min_interval = min_interval
         self._last_request: float | None = None
+        self._deadline = None if deadline_s is None else clock() + deadline_s
 
     def __repr__(self) -> str:  # never show the key
         return f"ShodanClient(base_url={self._base!r})"
 
     # -- HTTP --------------------------------------------------------------
 
+    def _left(self) -> float:
+        """Seconds left in the scan budget (infinite without one)."""
+        return math.inf if self._deadline is None else self._deadline - self._clock()
+
+    def _require_time(self) -> float:
+        left = self._left()
+        if left <= 0:
+            raise ShodanClientError(DEADLINE_EXCEEDED)
+        return left
+
     def _throttle(self) -> None:
         if self._last_request is not None:
             wait = self._min_interval - (self._clock() - self._last_request)
             if wait > 0:
+                if wait >= self._left():
+                    raise ShodanClientError(DEADLINE_EXCEEDED)
                 self._sleep(wait)
         self._last_request = self._clock()
 
     def _attempt(self, path: str, params: dict[str, Any]) -> Any:
+        self._require_time()
         self._throttle()
+        left = self._require_time()
         failure = None
         try:
             resp = self._session.get(
                 self._base + path,
                 params={**params, "key": self._key},
-                timeout=(CONNECT_TIMEOUT_S, READ_TIMEOUT_S),
+                timeout=(min(CONNECT_TIMEOUT_S, left), min(READ_TIMEOUT_S, left)),
                 allow_redirects=False,
                 stream=True,
             )
@@ -174,7 +197,7 @@ class ShodanClient:
                 raise ShodanClientError(f"authentication failed (HTTP {status})")
             if status != 200:
                 raise ShodanClientError(f"unexpected HTTP {status}")
-            body = _read_capped(resp)
+            body = _read_capped(resp, self._require_time)
         try:
             return json.loads(body)
         except ValueError:
@@ -192,8 +215,12 @@ class ShodanClient:
                 delay = min(MAX_BACKOFF_S, BACKOFF_BASE_S * 2**attempt) * random.uniform(0.5, 1.5)
                 if exc.retry_after is not None:
                     delay = max(delay, exc.retry_after)
+                delay = min(delay, MAX_BACKOFF_S)
+                if delay >= self._left():
+                    final = f"{exc.reason}; no retry, {DEADLINE_EXCEEDED} before it"
+                    break
                 logger.info("Shodan %s; retrying in %.1fs", exc.reason, delay)
-                self._sleep(min(delay, MAX_BACKOFF_S))
+                self._sleep(delay)
                 attempt += 1
         raise ShodanClientError(f"lookup failed after {attempt + 1} attempt(s): {final}")
 
@@ -259,7 +286,7 @@ def _retry_after(raw: str | None) -> float | None:
         return None
 
 
-def _read_capped(resp: requests.Response) -> bytes:
+def _read_capped(resp: requests.Response, check_time: Callable[[], float]) -> bytes:
     chunks: list[bytes] = []
     total = 0
     failure = None
@@ -269,6 +296,7 @@ def _read_capped(resp: requests.Response) -> bytes:
             if total > MAX_RESPONSE_BYTES:
                 break
             chunks.append(chunk)
+            check_time()  # a slow, trickling server cannot hold the scan past its budget
     except requests.RequestException as exc:
         failure = type(exc).__name__
     if failure is not None:  # raised outside the except block: no chained URL

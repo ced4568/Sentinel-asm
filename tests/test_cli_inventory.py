@@ -186,9 +186,10 @@ def test_inventory_scan_refuses_out_of_scope_rows(env):
     """Scope is re-checked at scan time: rows that bypassed `asset add` (manual
     edit, restored DB, opt-in since revoked) stop the scan before any lookup."""
     import sqlite3
+    from contextlib import closing
 
     _setup_inventory(env)
-    with sqlite3.connect(env["SENTINEL_DB"]) as conn:
+    with closing(sqlite3.connect(env["SENTINEL_DB"], isolation_level=None)) as conn:
         conn.execute("UPDATE assets SET address = '10.0.0.5' WHERE address = '203.0.113.11'")
 
     result = run(["scan", "--config", "config.yaml"], env)
@@ -197,8 +198,36 @@ def test_inventory_scan_refuses_out_of_scope_rows(env):
     assert len(responses.calls) == 0
 
     del env["SENTINEL_ALLOW_DOC_ADDRESSES"]  # opt-in revoked: doc addresses now out of scope
-    with sqlite3.connect(env["SENTINEL_DB"]) as conn:
+    with closing(sqlite3.connect(env["SENTINEL_DB"], isolation_level=None)) as conn:
         conn.execute("DELETE FROM assets WHERE address = '10.0.0.5'")
     result = run(["scan", "--config", "config.yaml"], env)
     assert result.exit_code == 1 and "203.0.113.10" in result.output
     assert len(responses.calls) == 0
+
+
+@responses.activate
+@pytest.mark.parametrize(
+    "args, config_targets, opt_in",
+    [
+        (["--target", "10.0.0.1"], None, True),  # private
+        (["--target", "127.0.0.1", "--target", "203.0.113.10"], None, True),  # one bad = none
+        (["--target", "203.0.113.10"], None, False),  # documentation, no opt-in
+        ([], "  - example.com\n", True),  # hostname from config
+        ([], "  - 203.0.113.0/24\n", True),  # CIDR from config
+        (["--target", "::1"], None, True),
+    ],
+)
+def test_adhoc_and_config_targets_are_scope_checked(env, tmp_path, args, config_targets, opt_in):
+    if config_targets:
+        cfg = tmp_path / "config.yaml"
+        cfg.write_text(cfg.read_text() + "targets:\n" + config_targets)
+    if not opt_in:
+        del env["SENTINEL_ALLOW_DOC_ADDRESSES"]
+    del env["SENTINEL_DB"]
+
+    result = run(["scan", "--config", "config.yaml", *args], env)
+
+    assert result.exit_code == 1
+    assert "out of scope" in result.output and "Nothing was looked up" in result.output
+    assert len(responses.calls) == 0
+    assert not (tmp_path / "out").exists()

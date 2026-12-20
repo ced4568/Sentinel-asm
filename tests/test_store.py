@@ -419,3 +419,61 @@ def test_restore_refuses_bad_backups_and_leaves_live_db_untouched(db, tmp_path, 
     with pytest.raises(store.StoreError):
         store.restore(src, path)
     assert path.read_bytes() == before
+
+
+# -- release-candidate acceptance: locking, permissions, attestation ------------
+
+
+def test_platform_without_file_locking_fails_safely(db, monkeypatch):
+    path, _ = db
+    monkeypatch.setattr(store, "fcntl", None)
+    with pytest.raises(store.StoreError, match="not supported on this platform.*without --db"):
+        with store.scan_lock(path):
+            pytest.fail("must not run unlocked")
+
+
+def test_preexisting_loose_lock_file_is_tightened(db):
+    path, _ = db
+    lock = path.with_name(path.name + ".lock")
+    lock.touch(mode=0o644)
+    lock.chmod(0o644)
+    with store.scan_lock(path):
+        assert _mode(lock) == 0o600
+
+
+def test_every_file_the_store_creates_is_private(db, tmp_path):
+    path, conn = db
+    _add(conn)
+    _save(conn, [AssetStatus("203.0.113.10", STATE_OBSERVED)], [_host()])
+    store.backup(conn, path.parent / "manual.bak")
+    with store.scan_lock(path):
+        pass
+    conn.close()
+    store.restore(path.parent / "manual.bak", path)
+    with closing(store.open_db(path)) as again:
+        store.prune(again, 1, now=NOW + timedelta(days=30))
+
+    assert _mode(path.parent) == 0o700
+    files = list(path.parent.iterdir())
+    assert {f.name for f in files} >= {"sentinel.db", "sentinel.db.lock", "manual.bak"}
+    assert {f.name: _mode(f) for f in files} == {f.name: 0o600 for f in files}
+
+
+@pytest.mark.parametrize("by", ["Owner\x1b[2J", "a\nb", "x" * 201])
+def test_attestation_rejects_control_characters_and_overlong_text(db, by):
+    _, conn = db
+    with pytest.raises(store.StoreError, match="authorized_by"):
+        _add(conn, by=by)
+
+
+def test_attestation_stays_with_its_canonical_asset(db):
+    _, conn = db
+    _add(conn, "2001:db8::10", family=6, by="Owner A")
+    _add(conn, "203.0.113.10", by="Owner B")
+    store.update_asset(conn, "2001:db8::10", label="renamed")
+    by_address = {a.address: a.authorized_by for a in store.list_assets(conn)}
+    assert by_address == {"2001:db8::10": "Owner A", "203.0.113.10": "Owner B"}
+
+    store.remove_asset(conn, "203.0.113.10")
+    restored = _add(conn, "203.0.113.10", by="Owner C")  # re-add needs a fresh attestation
+    assert restored.authorized_by == "Owner C"

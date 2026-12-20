@@ -113,8 +113,9 @@ def _run_live(
         raise click.ClickException(str(exc)) from exc
 
     _configure_logging(Path("config/logging.yaml"))
-    client = ShodanClient(cfg.shodan_api_key)
     deadline = float(cfg.history.scan_deadline_seconds)
+    # The client enforces the same budget on its own waits and socket timeouts.
+    client = ShodanClient(cfg.shodan_api_key, deadline_s=deadline)
 
     if db_path is not None and not targets:
         result = _scan_inventory(db_path, cfg.history.retention_days, client, deadline, run_scan)
@@ -126,6 +127,7 @@ def _run_live(
             raise click.ClickException(
                 "No targets to scan. Pass --target or set 'targets' in config.yaml."
             )
+        _require_in_scope(scan_targets, fix="Fix the --target values or config 'targets'.")
         result = run_scan(scan_targets, client.lookup_host, deadline_s=deadline)
 
     click.echo(f"Scanned {len(result.hosts)} host(s), {len(result.findings)} finding(s).")
@@ -142,11 +144,15 @@ def _run_live(
     )
 
 
-def _require_in_scope(addresses: list[str]) -> None:
-    """Fail closed if any inventory row no longer passes scope rules.
+def _require_in_scope(
+    addresses: list[str],
+    fix: str = "Remove them with `sentinel asset remove` before scanning.",
+) -> None:
+    """Fail closed unless every live target passes scope rules.
 
-    `asset add` already validates, but rows can arrive another way (restored
-    backup, manual edit, documentation opt-in since revoked).
+    Applies to every live path: inventory, --target and config targets. For
+    the inventory this re-checks rows that may have arrived without `asset add`
+    (restored backup, manual edit, documentation opt-in since revoked).
     """
     allow_doc = allow_documentation_addresses()
     bad = []
@@ -157,8 +163,8 @@ def _require_in_scope(addresses: list[str]) -> None:
             bad.append(address)
     if bad:
         raise click.ClickException(
-            f"Inventory has out of scope address(es): {', '.join(bad)}. "
-            "Remove them with `sentinel asset remove` before scanning. Nothing was looked up."
+            f"Refusing to scan: out of scope target(s): {', '.join(bad)}. Only single "
+            f"public IP addresses may be looked up. {fix} Nothing was looked up."
         )
 
 
