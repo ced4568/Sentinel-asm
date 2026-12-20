@@ -8,6 +8,7 @@ Sentinel is a passive, self-hosted ASM tool for addresses you are authorized to 
 
 - **v0.1.0**: Shodan client for single-IP host lookups; Markdown/JSON reports.
 - **v0.2.0**: synthetic demo mode, `sentinel-web` (`/healthz`, demo report), runtime settings.
+- **v0.3.0** *(in review)*: see the table below. Implemented as specified.
 
 ## Planned
 

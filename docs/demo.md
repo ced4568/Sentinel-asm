@@ -34,7 +34,9 @@ it under the title and use a `demo-scan-` filename prefix.
 | Needs `SHODAN_API_KEY` | No | Yes |
 | Needs `config/config.yaml` | No | Yes |
 | Network access | None | Shodan API only |
-| Imports the `shodan` SDK | Never | Yes, lazily inside the live scan path |
+| Loads the provider client or `requests` | Never | Yes, lazily inside the live scan path |
+| Opens a database | Never, even if `SENTINEL_DB` is set | Only if `SENTINEL_DB`/`--db` is set |
+| Results can be persisted | No: marked `synthetic` and refused by the store | Yes |
 
 - `sentinel.demo` imports only the standard library and Sentinel's model and
   findings modules. It does not import `shodan` or `sentinel.shodan_client`.

@@ -15,7 +15,10 @@ Both have `.example` templates checked into the repo. Copy them and fill in your
 | `netbox.enabled` | bool | `false` | *(planned for v0.7.0; currently ignored)* |
 | `netbox.url` | str | — | *(planned; currently ignored)* |
 | `reports.output_dir` | str | `./reports` | Where generated reports are written. |
-| `reports.format` | str | `markdown` | `markdown`, `json`, or `both`. |
+| `reports.format` | str | `markdown` | `markdown`, `json`, or `both`. Report files are written `0600`. |
+| `history.retention_days` | int | `365` | With a database: scans older than this are pruned after each saved scan (newest always kept). |
+| `history.stale_after_days` | int | `30` | Provider data older than this is flagged STALE in reports. |
+| `history.scan_deadline_seconds` | int | `900` | Overall limit for one scan. Targets not reached are recorded as errors. |
 | `cve_lookup.enabled` | bool | `true` | *(currently ignored)* CVE IDs come from Shodan's own `vulns` tags. |
 | `cve_lookup.source` | str | `nvd` | *(planned; currently ignored)* |
 | `ssl_monitor.enabled` | bool | `true` | *(planned for v0.4.0; currently ignored)* |
@@ -40,9 +43,14 @@ These control how Sentinel runs, not what it scans. None of them is a secret.
 | `SENTINEL_MODE` | `demo` for `sentinel-web`; `live` for `sentinel scan` | `demo` uses bundled synthetic data and needs no API key. `live` uses Shodan and requires `SHODAN_API_KEY`. See [Demo mode](demo.md). |
 | `SENTINEL_HTTP_HOST` | `127.0.0.1` | Bind address for `sentinel-web`. |
 | `SENTINEL_HTTP_PORT` | `8080` | Listen port for `sentinel-web` (1–65535). Invalid values stop startup with an error. |
+| `SENTINEL_DB` | unset | Opt-in SQLite database for inventory and history ([Data](Data.md)). Used by `sentinel scan`/`asset`/`history`/`db` and the live viewer. Never opened in demo mode. |
+| `SENTINEL_STALE_AFTER_DAYS` | `30` | Live viewer freshness window. |
+| `SENTINEL_ALLOW_DOC_ADDRESSES` | unset | `1` admits RFC 5737/3849 documentation addresses into the inventory. Tests and local trials only. |
 
 ## Security notes
 
 - Never commit `config.yaml` or `.env` — both are gitignored by default; don't remove those lines.
 - `config.yaml` can contain your real internal IP ranges and hostnames. Treat it the same as a secret even though it holds no credentials directly.
+- In live mode, `sentinel-web` refuses to bind to anything but a loopback address and rejects requests whose Host header isn't that loopback address and port. There is no authentication yet (planned no later than v0.8.0): reach it remotely only through an SSH tunnel or a private overlay network, **never a public reverse proxy**.
+- The database, backups and live reports describe your real exposure. They are created owner-only. Keep them that way and out of version control.
 - Rotate `SHODAN_API_KEY` if it's ever exposed (committed, pasted into a log, etc.) via your [Shodan account settings](https://account.shodan.io/).
