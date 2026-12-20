@@ -11,11 +11,20 @@ from sentinel.models import ScanResult
 _SEVERITY_ORDER = {"critical": 0, "warning": 1, "info": 2}
 
 
-def generate_markdown_report(scan_result: ScanResult, output_path: Path) -> Path:
-    """Render `scan_result` as a Markdown report and write it to `output_path`."""
+def generate_markdown_report(
+    scan_result: ScanResult, output_path: Path, banner: str | None = None
+) -> Path:
+    """Render `scan_result` as a Markdown report and write it to `output_path`.
+
+    `banner`, if given, is rendered as a prominent notice under the title
+    (used to label demo reports as synthetic).
+    """
     lines: list[str] = []
     lines.append(f"# Sentinel Scan Report — {scan_result.started_at:%Y-%m-%d %H:%M}")
     lines.append("")
+    if banner:
+        lines.append(f"> **{banner}**")
+        lines.append("")
     duration = (scan_result.finished_at - scan_result.started_at).total_seconds()
     lines.append(f"- Assets scanned: {len(scan_result.assets)}")
     lines.append(f"- Duration: {duration:.1f}s")

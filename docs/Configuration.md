@@ -27,9 +27,19 @@ Both have `.example` templates checked into the repo. Copy them and fill in your
 
 | Variable | Required | Description |
 |---|---|---|
-| `SHODAN_API_KEY` | Yes | Your Shodan API key. |
+| `SHODAN_API_KEY` | Live mode only | Your Shodan API key. |
 | `DISCORD_WEBHOOK` | If `discord.enabled` | Discord webhook URL for notifications. |
 | `NETBOX_TOKEN` | If `netbox.enabled` | NetBox API token. |
+
+## Runtime environment variables
+
+These control how Sentinel runs, not what it scans. None of them is a secret.
+
+| Variable | Default | Description |
+|---|---|---|
+| `SENTINEL_MODE` | `demo` for `sentinel-web`; `live` for `sentinel scan` | `demo` uses bundled synthetic data and needs no API key. `live` uses Shodan and requires `SHODAN_API_KEY`. See [Demo mode](demo.md). |
+| `SENTINEL_HTTP_HOST` | `127.0.0.1` | Bind address for `sentinel-web`. |
+| `SENTINEL_HTTP_PORT` | `8080` | Listen port for `sentinel-web` (1–65535). Invalid values stop startup with an error. |
 
 ## Security notes
 

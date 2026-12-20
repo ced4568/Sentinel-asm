@@ -43,6 +43,21 @@ Shared dataclasses used across modules:
 ### `load_config(path: Path) -> Config`
 Loads and validates `config.yaml`, merging in secrets from the environment (`.env`, loaded via `python-dotenv`). Raises `ConfigError` on missing required fields.
 
+## `sentinel.settings`
+
+### `load_runtime_settings(env: Mapping[str, str] | None = None) -> RuntimeSettings`
+Reads `SENTINEL_MODE`, `SENTINEL_HTTP_HOST` and `SENTINEL_HTTP_PORT` and raises `ConfigError` on invalid values.
+
+## `sentinel.demo`
+
+### `load_demo_scan() -> ScanResult`
+Builds a `ScanResult` from the bundled synthetic dataset. Makes no network calls and never imports the Shodan SDK. Raises `DemoDataError` if the data is missing, malformed or not marked synthetic.
+
+## `sentinel.web`
+
+### `create_app(settings: RuntimeSettings) -> WSGI app`
+Standard WSGI callable serving `GET /healthz` and `GET /`. `sentinel-web` runs it with `wsgiref`; any WSGI server can host it.
+
 ## Planned modules
 
 - `sentinel.netbox_client` — NetBox inventory reconciliation (see [Roadmap](Roadmap.md))

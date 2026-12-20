@@ -1,0 +1,48 @@
+{
+  "synthetic": true,
+  "notice": "SYNTHETIC DEMO DATA. Fictional hosts using RFC 5737 / RFC 3849 documentation addresses and RFC 2606 example domains. CVE identifiers in the CVE-0000-* range are placeholders and do not refer to real vulnerabilities.",
+  "started_at": "2026-01-01T00:00:00+00:00",
+  "finished_at": "2026-01-01T00:00:04+00:00",
+  "hosts": [
+    {
+      "ip": "192.0.2.10",
+      "hostnames": ["www.example.com"],
+      "org": "Example Org (synthetic)",
+      "ssl_expires": "2026-01-15T00:00:00+00:00",
+      "services": [
+        {"port": 443, "transport": "tcp", "product": "nginx", "version": "1.0.0-demo", "cve_ids": ["CVE-0000-0001"]},
+        {"port": 80, "transport": "tcp", "product": "nginx", "version": "1.0.0-demo"}
+      ]
+    },
+    {
+      "ip": "198.51.100.20",
+      "hostnames": ["api.example.net"],
+      "org": "Example Org (synthetic)",
+      "services": [
+        {"port": 22, "transport": "tcp", "product": "OpenSSH", "version": "0.0-demo"},
+        {"port": 8443, "transport": "tcp", "product": "demo-api-gateway", "version": "2.1.0-demo", "cve_ids": ["CVE-0000-0002", "CVE-0000-0003"]}
+      ]
+    },
+    {
+      "ip": "203.0.113.30",
+      "hostnames": ["mail.example.org"],
+      "org": "Example Org (synthetic)",
+      "services": [
+        {"port": 25, "transport": "tcp", "product": "demo-smtpd", "version": "3.0-demo"}
+      ]
+    },
+    {
+      "ip": "2001:db8::30",
+      "hostnames": ["v6.example.org"],
+      "org": "Example Org (synthetic)",
+      "services": [
+        {"port": 443, "transport": "tcp", "product": "nginx", "version": "1.0.0-demo"}
+      ]
+    }
+  ],
+  "findings": [
+    {"kind": "cert_expiring", "asset": "www.example.com", "detail": "TLS certificate expires in 14 days (synthetic)", "severity": "warning"},
+    {"kind": "new_open_port", "asset": "198.51.100.20", "detail": "Port 22/tcp newly exposed since previous run (synthetic)", "severity": "warning"},
+    {"kind": "new_asset", "asset": "2001:db8::30", "detail": "Host not present in previous run (synthetic)", "severity": "info"}
+  ]
+}
