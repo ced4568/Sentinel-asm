@@ -25,6 +25,11 @@ private/
 
 # Reports and scan output (contain live infrastructure data — don't commit)
 reports/
+data/
+*.db
+*.db-journal
+*.db.lock
+*.bak
 *.log
 
 # IDE / OS

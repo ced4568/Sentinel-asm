@@ -53,3 +53,19 @@ def test_invalid_port_raises(port):
 def test_invalid_mode_raises():
     with pytest.raises(ConfigError, match="SENTINEL_MODE"):
         load_runtime_settings({"SENTINEL_MODE": "scan-everything"})
+
+
+def test_db_path_stale_days_and_doc_address_opt_in():
+    import pytest as _pytest
+
+    from sentinel.config import ConfigError as _ConfigError
+    from sentinel.settings import allow_documentation_addresses, load_runtime_settings
+
+    s = load_runtime_settings({"SENTINEL_DB": " /tmp/x.db ", "SENTINEL_STALE_AFTER_DAYS": "7"})
+    assert (s.db_path, s.stale_after_days) == ("/tmp/x.db", 7)
+    assert load_runtime_settings({}).db_path is None
+    for bad in ("0", "abc"):
+        with _pytest.raises(_ConfigError):
+            load_runtime_settings({"SENTINEL_STALE_AFTER_DAYS": bad})
+    assert allow_documentation_addresses({"SENTINEL_ALLOW_DOC_ADDRESSES": "1"})
+    assert not allow_documentation_addresses({"SENTINEL_ALLOW_DOC_ADDRESSES": "yes"})
