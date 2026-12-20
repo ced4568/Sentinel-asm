@@ -1,81 +1,45 @@
 # Sentinel
 
-An automated attack surface management (ASM) platform built with Python. Sentinel continuously scans your public-facing infrastructure via Shodan, cross-references it against your NetBox inventory, and reports on exposure, CVEs, and certificate health — so you find out about a misconfigured open port from your own tooling, not from Shodan's public search bar being used against you.
+A self-hosted attack surface management (ASM) tool built with Python. Sentinel asks Shodan what its index already knows about **IP addresses you are authorized to monitor** and reports the exposed services and Shodan-tagged CVEs. Then you find out about a forgotten open port from your own tooling, not from someone else's Shodan search.
 
-## Features
+Sentinel is **passive**: it only reads Shodan's existing index. It never port-scans, probes or exploits anything. Shodan data shows what Shodan saw at some point, not a live reachability test or confirmed vulnerability.
 
-- Shodan API integration for internet-exposure discovery
-- Internet exposure reports (Markdown + JSON)
-- CVE lookups against discovered services
-- SSL/TLS certificate expiry monitoring
-- NetBox integration for asset inventory reconciliation
-- Prometheus metrics endpoint
-- Grafana dashboards
-- Discord notifications for new exposures
-- Markdown report generation for point-in-time audits
+## What works today (v0.2.0)
 
-## Architecture
+- Shodan host lookups for single IPv4/IPv6 addresses (configured targets or `--target`)
+- Per-service port, transport, product and version, plus Shodan-tagged CVE IDs
+- Markdown and JSON reports
+- Demo mode with bundled synthetic data (no API key, no network)
+- Minimal web front end: `GET /healthz` and a demo report page (`sentinel-web`)
+
+**Not supported yet:** hostnames and CIDR ranges as targets. Shodan's host lookup takes a single IP, so these currently produce a per-target error. Planned for v0.4.0.
+
+## Planned (not implemented)
+
+Asset inventory and scan history (v0.3.0); policy checks, change detection, hostname/CIDR scope and certificate monitoring (v0.4.0); ntfy/Discord notifications (v0.5.0); Prometheus metrics and Grafana dashboards (v0.6.0); NetBox read-only reconciliation (v0.7.0); authentication (no later than v0.8.0). Config keys for these features exist in `config.example.yaml` but currently do nothing. See [`docs/Roadmap.md`](docs/Roadmap.md).
+
+## How it runs
 
 ```
-                        ┌──────────────┐
-                        │   Shodan     │
-                        │   API        │
-                        └──────┬───────┘
-                               │
-┌──────────────┐       ┌───────▼───────┐       ┌──────────────┐
-│   NetBox      │◄─────►│   Sentinel    │──────►│  Prometheus  │
-│  (inventory)  │       │   Core        │       │   /metrics   │
-└──────────────┘       └───────┬───────┘       └──────┬───────┘
-                               │                       │
-                    ┌──────────┼──────────┐     ┌──────▼───────┐
-                    │                      │     │   Grafana    │
-             ┌──────▼──────┐      ┌────────▼───┐ │  Dashboards  │
-             │  Markdown   │      │  Discord   │ └──────────────┘
-             │  Reports    │      │  Webhook   │
-             └─────────────┘      └────────────┘
+config targets / --target ──► sentinel scan ──► Shodan API (read-only index lookups)
+                                    │
+                                    └──► Markdown / JSON reports
 ```
 
-Sentinel runs as a scheduled job (cron, systemd timer, or GitHub Actions), pulls known assets from NetBox, queries Shodan for each, diffs the result against the previous run, and fans out findings to Markdown reports, Prometheus metrics, and Discord.
-
-## Screenshots
-
-_Coming soon — see [`screenshots/`](screenshots/) once the Grafana dashboards are built (tracked in the roadmap below)._
-
-## Technologies
-
-- Python
-- Docker
-- Grafana
-- Prometheus
-- NetBox
-- Shodan
-- GitHub Actions
-
-## Roadmap
-
-- [x] Shodan API client
-- [x] Markdown report generation
-- [ ] Prometheus metrics + Grafana dashboards
-- [ ] Discord notifications
-- [ ] NetBox integration
-- [x] Demo mode and lightweight web front end (`/`, `/healthz`)
-- [ ] Web UI (scan history browser)
-
-See [`docs/Roadmap.md`](docs/Roadmap.md) for detail and [`ADRs/`](ADRs/) for the reasoning behind key design decisions.
+Sentinel runs as a scheduled job (cron or systemd timer; see [Automation](docs/Automation.md)). The planned architecture is in [`docs/Architecture.md`](docs/Architecture.md); the reasoning behind key decisions is in [`ADRs/`](ADRs/).
 
 ## Quickstart
 
 ```bash
-git clone https://github.com/ced4568/sentinel-asm.git
-cd sentinel-asm
-cp config/config.example.yaml config/config.yaml
-cp .env.example .env
-# fill in your Shodan API key in .env
+git clone https://github.com/ced4568/Sentinel-asm.git
+cd Sentinel-asm
+cp config/config.example.yaml config/config.yaml   # list the IPs you're authorized to monitor
+cp .env.example .env                               # add your Shodan API key
 pip install -e .
-sentinel scan --target your-domain.com
+sentinel scan --target 203.0.113.10                # replace with an IP you own
 ```
 
-Full installation and configuration details: [`docs/Installation.md`](docs/Installation.md) and [`docs/Configuration.md`](docs/Configuration.md).
+Only monitor addresses you own or are explicitly authorized to assess. Full details: [`docs/Installation.md`](docs/Installation.md) and [`docs/Configuration.md`](docs/Configuration.md).
 
 ## Demo mode and web front end
 
@@ -121,11 +85,12 @@ More detail: [`docs/demo.md`](docs/demo.md).
 | [Installation](docs/Installation.md) | Getting it running |
 | [Configuration](docs/Configuration.md) | config.yaml and .env reference |
 | [API](docs/API.md) | Internal module/API reference |
-| [Dashboards](docs/Dashboards.md) | Grafana dashboard setup (planned) |
+| [Dashboards](docs/Dashboards.md) | Grafana dashboard plan (not implemented) |
 | [Automation](docs/Automation.md) | Scheduling scans (cron, systemd, GitHub Actions) |
 | [Roadmap](docs/Roadmap.md) | What's built, what's next |
 | [Development](docs/Development.md) | Contributing, testing, local dev setup |
 | [Demo mode](docs/demo.md) | Synthetic data, demo/live separation, web front end |
+| [Security policy](SECURITY.md) | Reporting vulnerabilities, supported versions |
 
 ## License
 

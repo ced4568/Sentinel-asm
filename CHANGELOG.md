@@ -4,21 +4,26 @@ All notable changes to this project are documented in this file.
 
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+Releases are git tags only; nothing is published to PyPI or a container registry yet.
+
 ## [Unreleased]
 
 ### Added
-- Initial project scaffold: docs, ADRs, config templates, CI workflow
-- Shodan API client (`sentinel.shodan_client`)
-- Markdown report generator (`sentinel.reports`)
+- `uv.lock`: reproducible, hash-pinned dependency lock for runtime and dev dependencies.
+- `scripts/reproducible-build.sh`: builds the wheel twice, fails unless both builds are bit-identical, writes `dist/SHA256SUMS`, and optionally runs the test suite against the installed wheel.
+- CI: Python 3.11/3.12/3.13 matrix, `mypy`, a 90% coverage gate, `pip-audit` against the lockfile, gitleaks over the full git history, reproducible-build and installed-wheel tests, and a Docker build that asserts a non-root user.
+- `SECURITY.md`: vulnerability disclosure policy and supported versions.
+- Public/private repository separation rules in `CONTRIBUTING.md`.
 
-### Planned
-- Prometheus metrics exporter
-- Grafana dashboards
-- Discord webhook notifications
-- NetBox inventory reconciliation
-- Web UI (scan history browser)
+### Changed
+- CI actions are pinned to full commit SHAs. The workflow token is limited to `contents: read`, and checkout does not persist credentials.
+- Docker image: base images pinned by digest, dependencies installed from `uv.lock`, runs as an unprivileged user (uid 10001).
+- README and docs now separate what works from what is planned. The quickstart and example config use IP addresses, because hostname and CIDR targets are not supported yet.
+- `docs/Automation.md` warns against uploading live reports as Actions artifacts from public repositories, and its example pins actions by SHA.
 
-## [0.2.0] - Unreleased
+## [0.2.0] - 2026-12-19
+
+Git tag `v0.2.0` (commit `0c610c4`). Wheel SHA-256 `5faf505f7aeab4de67ca5b15db459e08d7491a59946198fba55a92200f8fd3c0` (reproducible with `SOURCE_DATE_EPOCH=1797736653`).
 
 ### Added
 - Demo mode: `sentinel scan --demo` (or `SENTINEL_MODE=demo`) builds a report from bundled, clearly labelled synthetic data. No Shodan API key, config file or network access needed.
@@ -36,6 +41,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and thi
 ### Unchanged
 - `sentinel scan` without `--demo` and without `SENTINEL_MODE` still runs a live scan and still requires `SHODAN_API_KEY`.
 
-## [0.1.0] - Unreleased
+## [0.1.0] - 2026-08-07
 
-Initial scaffold. Not yet released to PyPI.
+Initial scaffold (never tagged).
+
+### Added
+- Project docs, ADRs, config templates and CI workflow (lint, format check, tests).
+- Shodan API client (`sentinel.shodan_client`).
+- Markdown and JSON report generator (`sentinel.reports`).

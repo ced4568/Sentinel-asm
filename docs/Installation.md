@@ -3,15 +3,14 @@
 ## Requirements
 
 - Python 3.11+
-- A [Shodan API key](https://account.shodan.io/) (the paid "Freelancer" tier or above is recommended for reasonable query limits)
-- (Optional) A running NetBox instance, if you want inventory reconciliation
+- A [Shodan API key](https://account.shodan.io/) (check that your plan's API terms and query limits fit your use)
 - (Optional) Docker, if you'd rather run it containerized than install locally
 
 ## Local install
 
 ```bash
-git clone https://github.com/ced4568/sentinel-asm.git
-cd sentinel-asm
+git clone https://github.com/ced4568/Sentinel-asm.git
+cd Sentinel-asm
 python -m venv .venv && source .venv/bin/activate
 pip install -e .
 ```
@@ -29,7 +28,7 @@ Edit `.env` with your Shodan API key at minimum:
 SHODAN_API_KEY=your-key-here
 ```
 
-Edit `config/config.yaml` to list the targets you want monitored. See [Configuration](Configuration.md) for the full reference.
+Edit `config/config.yaml` to list the IP addresses you are authorized to monitor (single IPv4/IPv6 addresses; hostnames and CIDR ranges are not supported yet). See [Configuration](Configuration.md) for the full reference.
 
 ## Docker install
 
@@ -42,10 +41,12 @@ docker run --rm \
   sentinel-asm scan
 ```
 
+The image runs as an unprivileged user (uid 10001). Make sure the host `reports/` directory is writable by that uid, for example `mkdir -p reports && sudo chown 10001 reports`. Try it without a key: `docker run --rm sentinel-asm scan --demo --dry-run`.
+
 ## Verify
 
 ```bash
-sentinel scan --target example.com --dry-run
+sentinel scan --target 203.0.113.10 --dry-run   # use an IP you own
 ```
 
 This runs a single scan against one target without writing a report, so you can confirm your API key and config are valid before scheduling anything. See [Automation](Automation.md) for scheduling a recurring scan.
