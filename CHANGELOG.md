@@ -14,7 +14,7 @@ Inventory, persistence and history. See [docs/Data.md](docs/Data.md) and [docs/T
 
 ### Added
 - Opt-in SQLite inventory and scan history (`SENTINEL_DB` / `--db`). Commands: `sentinel asset add|list|update|remove [--purge]`, `sentinel history`, `sentinel db init|status|backup|restore|prune`.
-- Inventory admission: single public IPv4/IPv6 addresses only, with a required `--authorized-by` attestation.
+- Inventory admission: single public IPv4/IPv6 addresses only, with a required `--authorized-by` attestation. Scope is re-checked when an inventory scan starts; any out-of-scope row stops the scan before a lookup is made.
 - Per-asset scan states `observed`, `no_data` (not indexed) and `error`, plus stale-data flags (`history.stale_after_days`). Missing data is reported as UNKNOWN, never as "no exposure".
 - Provider freshness: host `last_update` and per-service `seen_at`. Banner SHA-256 (`evidence_sha256`) instead of raw banners.
 - Forward-only schema migrations with an automatic pre-migration backup. Newer or foreign databases are refused.
