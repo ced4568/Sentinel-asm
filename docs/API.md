@@ -15,15 +15,19 @@ client = ShodanClient(api_key="...")
 result = client.lookup_host("203.0.113.10")
 ```
 
+`ShodanClient(api_key, *, deadline_s=None, ...)`: with `deadline_s`, every throttle wait, retry delay and socket timeout is capped by the time left, and a lookup past the budget raises `ShodanClientError("scan deadline exceeded")`. The CLI passes `history.scan_deadline_seconds`.
+
 #### `lookup_host(ip: str) -> HostResult`
 Returns what Shodan has indexed for a single IP: services (port, transport, product, version), Shodan-tagged CVE ids with CVSS scores where available, per-service `seen_at`, the host's `last_update`, and a SHA-256 of each raw banner (the banner itself is not kept). Raises `NotIndexedError` if Shodan has no record and `ShodanClientError` on any other failure.
 
 #### `search(query: str, limit: int = 100) -> list[HostResult]`
 Runs a Shodan search query and returns matching hosts, first page only (at most 100 matches). Consumes query credits. Use sparingly.
 
+**Not a scan path.** No CLI command calls it, and its results are never saved or reported. A search returns whatever third-party hosts match the query, which are outside your inventory and its authorization. Do not feed its results into `run_scan` or the inventory.
+
 ## `sentinel.scope`
 
-`parse_ip(raw)` accepts a single IPv4/IPv6 address. `parse_scope_target(raw)` additionally requires a public, globally routable address (inventory admission). Both raise `ScopeError`.
+`parse_ip(raw)` accepts a single IPv4/IPv6 address. `parse_scope_target(raw)` additionally requires a public, globally routable address. Both raise `ScopeError`. The CLI applies `parse_scope_target` to every live target (inventory, `--target`, config) before any lookup. `run_scan` itself only parses syntax, so library callers must apply scope themselves.
 
 ## `sentinel.scan`
 

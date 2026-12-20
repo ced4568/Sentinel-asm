@@ -95,6 +95,7 @@ More detail: [`docs/demo.md`](docs/demo.md).
 | [Demo mode](docs/demo.md) | Synthetic data, demo/live separation, web front end |
 | [Data](docs/Data.md) | Inventory, history states, schema, retention, backup/restore, report schema changes |
 | [Threat model](docs/ThreatModel.md) | Threats, controls and the tests that enforce them |
+| [Release v0.3.0](docs/Release-v0.3.0.md) | Release notes, upgrade steps, rollback, known limitations |
 | [Security policy](SECURITY.md) | Reporting vulnerabilities, supported versions |
 
 ## License
