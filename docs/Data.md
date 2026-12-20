@@ -18,7 +18,7 @@ SENTINEL_MODE=live sentinel-web                    # read-only viewer on 127.0.0
 ## Inventory and authorized scope
 
 - Only **single public IPv4/IPv6 addresses** are accepted. Private, loopback, link-local, multicast, reserved, shared (CGNAT) and unspecified addresses are refused, and so are hostnames and CIDR ranges (planned for v0.4.0).
-- `--authorized-by` is required. It records who attests that monitoring the address is authorized, with a timestamp. Monitor only what you own or are explicitly authorized to assess.
+- `--authorized-by` is required: printable text, at most 200 characters. It records who attests that monitoring the address is authorized, with a timestamp. **It is a self-declared attestation for audit, not verified ownership.** Sentinel cannot check who owns an address. Monitor only what you own or are explicitly authorized to assess. Re-adding a removed asset requires a new attestation, and `asset update` cannot change it.
 - `asset remove` stops scanning but keeps history. `asset remove --purge` deletes the asset and all of its history, then compacts the file (`VACUUM`, with `secure_delete` on) so the data no longer exists in the database file. Backups and `.bak` files made earlier still contain it: delete those too if authorization was revoked.
 - `--target` still works for ad-hoc lookups. With a database configured, those results are report-only and never saved.
 - RFC 5737/3849 documentation addresses are accepted only when `SENTINEL_ALLOW_DOC_ADDRESSES=1` is set. That switch exists for tests and local trials.

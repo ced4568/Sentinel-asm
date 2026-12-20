@@ -14,7 +14,7 @@ Inventory, persistence and history. See [docs/Data.md](docs/Data.md) and [docs/T
 
 ### Added
 - Opt-in SQLite inventory and scan history (`SENTINEL_DB` / `--db`). Commands: `sentinel asset add|list|update|remove [--purge]`, `sentinel history`, `sentinel db init|status|backup|restore|prune`.
-- Inventory admission: single public IPv4/IPv6 addresses only, with a required `--authorized-by` attestation. Scope is re-checked when an inventory scan starts; any out-of-scope row stops the scan before a lookup is made.
+- Inventory admission: single public IPv4/IPv6 addresses only, with a required `--authorized-by` attestation (printable, at most 200 characters). The attestation is self-declared and recorded for audit. Sentinel does not verify ownership.
 - Per-asset scan states `observed`, `no_data` (not indexed) and `error`, plus stale-data flags (`history.stale_after_days`). Missing data is reported as UNKNOWN, never as "no exposure".
 - Provider freshness: host `last_update` and per-service `seen_at`. Banner SHA-256 (`evidence_sha256`) instead of raw banners.
 - Forward-only schema migrations with an automatic pre-migration backup. Newer or foreign databases are refused.
@@ -25,26 +25,32 @@ Inventory, persistence and history. See [docs/Data.md](docs/Data.md) and [docs/T
 
 ### Changed (intentional behaviour and output changes)
 - **Shodan SDK replaced** by a small `requests`-based client: explicit connect/read timeouts, bounded retries with exponential backoff and jitter (429/5xx/timeouts only), `Retry-After` honoured (capped), 1 req/s, 10 MiB response cap, no redirects, sanitized errors. The `shodan` package and 4 transitive dependencies (click-plugins, requests-file, tldextract, xlsxwriter) were dropped. `ShodanClient.lookup_host`/`search` keep their signatures; `search` returns the first page only.
-- **Targets are validated:** hostnames and CIDR ranges in config or `--target` now fail fast per target with a clear message instead of a confusing provider error. They never worked (Shodan's host lookup takes a single IP).
+- **Every live scan is scope-checked before any lookup**, whether its targets come from the inventory, `--target` or config `targets`. Only single public IP addresses pass. If any target is a hostname, CIDR range, private, loopback, reserved or documentation address, the whole scan is refused with a clear message and nothing is looked up. Before, private and documentation addresses were sent to Shodan, and hostnames and CIDR ranges failed with a confusing provider error (they never worked). Use `SENTINEL_ALLOW_DOC_ADDRESSES=1` only for tests and local trials. Inventory rows are re-checked at scan time, so a restored or hand-edited database cannot bypass admission.
 - **CVE severity** is derived from the provider's CVSS score (critical/high/medium/low) or `unknown`. It was always `critical`. The finding detail now reads `Port <port>/<transport>: … (provider-tagged, unverified; …)`.
 - A Shodan "not indexed" response is a `not_indexed` finding (severity `unknown`), no longer a `scan_error`.
 - **Reports:** "Assets scanned" is correct for live scans (it was always 0). Markdown adds a provenance note, an asset status table and freshness columns. JSON adds `report_schema: "sentinel.scan-report/2"`, `statuses`, `provider`, `synthetic`, and per service `cvss`, `seen_at` and `evidence_sha256`. **The raw `banner` field is removed.**
 - Report files are created `0600` and new report directories `0700`.
-- `sentinel-web` in live mode refuses non-loopback binds.
+- `sentinel-web` in live mode refuses to bind anywhere except a loopback IP literal (`127.0.0.0/8` or `::1`). `localhost` is refused because it depends on name resolution. The bound address is added to the Host allowlist.
+- **Scan deadline covers the provider too:** throttle waits, retry delays (including `Retry-After`) and connect/read timeouts are capped by the time left in `history.scan_deadline_seconds`, and a slow, trickling response is abandoned once the budget is spent.
+- Database scans and restores refuse to run on platforms without POSIX file locking (native Windows) instead of running unlocked. Report-only scans without `--db` still work there.
 
 ### Unchanged
-- `sentinel scan` with no database configured still scans `config.yaml` targets and writes the same report files. `--target`, `--dry-run`, `--demo`, `--config` and `sentinel-web` demo mode behave as before. `/healthz` still returns exactly `{"status", "version"}`.
+- `sentinel scan` with no database configured still scans `config.yaml` targets and writes the same report files. `--dry-run`, `--demo`, `--config` and `sentinel-web` demo mode behave as before. `--target` behaves as before for public IP addresses. `/healthz` still returns exactly `{"status", "version"}`.
 
 ### Engineering: added
 - `uv.lock`: reproducible, hash-pinned dependency lock for runtime and dev dependencies.
 - `scripts/reproducible-build.sh`: builds the wheel twice, fails unless both builds are bit-identical, writes `dist/SHA256SUMS`, and optionally runs the test suite against the installed wheel.
 - CI: Python 3.11/3.12/3.13 matrix, `mypy`, a 90% coverage gate, `pip-audit` against the lockfile, gitleaks over the full git history, reproducible-build and installed-wheel tests, and a Docker build that asserts a non-root user.
 - `SECURITY.md`: vulnerability disclosure policy and supported versions.
+- `build-constraints.txt`: the build backend (hatchling 1.33.0) and its dependencies, hash-pinned. The reproducible build and the Docker image build with it, and a wrong hash fails the build.
+- `scripts/sbom.sh`: CycloneDX 1.5 SBOM (uv's exporter) and a runtime licence inventory that fails CI on an unknown or non-allowlisted licence.
+- `docs/Release-v0.3.0.md`: release checklist, migration, rollback and known limitations.
 - Public/private repository separation rules in `CONTRIBUTING.md`.
 
 ### Engineering: changed
 - CI actions are pinned to full commit SHAs. The workflow token is limited to `contents: read`, and checkout does not persist credentials.
-- Docker image: base images pinned by digest, dependencies installed from `uv.lock`, runs as an unprivileged user (uid 10001).
+- Docker image: base images pinned by digest, dependencies installed from `uv.lock`, the project installed as a wheel built with the hash-pinned backend, runs as an unprivileged user (uid 10001).
+- The installed-wheel test step installs its test tools from the lockfile with hashes.
 - README and docs now separate what works from what is planned. The quickstart and example config use IP addresses, because hostname and CIDR targets are not supported yet.
 - `docs/Automation.md` warns against uploading live reports as Actions artifacts from public repositories, and its example pins actions by SHA.
 
