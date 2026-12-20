@@ -194,16 +194,25 @@ def render_index(
 
 
 def is_loopback_host(host: str) -> bool:
-    if host == "localhost":
-        return True
+    """True only for a loopback IP literal (127.0.0.0/8 or ::1).
+
+    Names such as "localhost" are refused: they depend on name resolution.
+    """
     try:
         return ipaddress.ip_address(host.strip("[]")).is_loopback
     except ValueError:
         return False
 
 
-def allowed_hosts(port: int) -> frozenset[str]:
-    names = ("127.0.0.1", "localhost", "[::1]")
+def allowed_hosts(port: int, bind: str = "127.0.0.1") -> frozenset[str]:
+    """Host header values the live viewer answers to (anything else gets 421).
+
+    Exact matches only, which defeats DNS rebinding: a rebound attacker name
+    arrives with the attacker's hostname in the Host header.
+    """
+    ip = ipaddress.ip_address(bind.strip("[]"))
+    bound = f"[{ip}]" if ip.version == 6 else str(ip)
+    names = ("127.0.0.1", "localhost", "[::1]", bound)
     hosts = {f"{n}:{port}" for n in names}
     if port == 80:
         hosts.update(names)
@@ -254,10 +263,11 @@ def create_app(settings: RuntimeSettings) -> WSGIApp:
     if not settings.is_demo and not is_loopback_host(settings.http_host):
         raise ConfigError(
             "live mode serves real data without authentication and must bind to a loopback "
-            f"address (got SENTINEL_HTTP_HOST={settings.http_host!r}). Use an SSH tunnel or "
+            f"IP literal such as 127.0.0.1 or ::1 (got SENTINEL_HTTP_HOST="
+            f"{settings.http_host!r}). Use an SSH tunnel or "
             "a private overlay network for remote access."
         )
-    live_hosts = allowed_hosts(settings.http_port)
+    live_hosts = allowed_hosts(settings.http_port, settings.http_host)
 
     def app(environ: dict[str, Any], start_response: StartResponse) -> Iterable[bytes]:
         method = environ.get("REQUEST_METHOD", "GET")

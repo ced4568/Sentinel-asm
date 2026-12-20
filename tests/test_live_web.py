@@ -113,15 +113,26 @@ def test_healthz_works_with_any_host(live_db):
     assert call_app(create_app(_live(live_db)), "/healthz", host="evil.example")[0] == "200 OK"
 
 
-@pytest.mark.parametrize("bind", ["0.0.0.0", "::", "198.51.100.5", "sentinel.example.com"])
+@pytest.mark.parametrize(
+    "bind", ["0.0.0.0", "::", "198.51.100.5", "sentinel.example.com", "localhost"]
+)
 def test_live_mode_refuses_non_loopback_bind(live_db, bind):
+    # "localhost" is refused too: it depends on name resolution, so live mode
+    # requires an explicit 127.0.0.0/8 or ::1 literal.
     with pytest.raises(ConfigError, match="loopback"):
         create_app(_live(live_db, http_host=bind))
 
 
-@pytest.mark.parametrize("bind", ["127.0.0.1", "::1", "localhost", "127.0.0.5"])
+@pytest.mark.parametrize("bind", ["127.0.0.1", "::1", "127.0.0.5"])
 def test_live_mode_accepts_loopback_bind(live_db, bind):
     create_app(_live(live_db, http_host=bind))
+
+
+@pytest.mark.parametrize("bind, host", [("127.0.0.5", "127.0.0.5:8080"), ("::1", "[::1]:8080")])
+def test_bind_address_is_an_accepted_host_header(live_db, bind, host):
+    app = create_app(_live(live_db, http_host=bind))
+    assert call_app(app, "/", host=host)[0].startswith("200")
+    assert call_app(app, "/", host="127.0.0.6:8080")[0].startswith("421")
 
 
 def test_no_cors_and_security_headers(live_db):

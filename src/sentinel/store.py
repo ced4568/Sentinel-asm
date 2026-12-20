@@ -46,6 +46,7 @@ except ImportError:  # pragma: no cover
 
 DATASET = "live"
 MIN_SQLITE = (3, 37, 0)  # STRICT tables
+MAX_ATTESTATION_CHARS = 200
 
 MIGRATIONS: list[str] = [
     # 1 — v0.3.0
@@ -306,13 +307,19 @@ def scan_lock(db_path: str | Path) -> Iterator[None]:
     lock_path = db_path.with_name(f"{db_path.name}.lock")
     if not lock_path.parent.exists():
         lock_path.parent.mkdir(mode=0o700, parents=True)
+    if fcntl is None:  # e.g. native Windows: refuse rather than run unlocked
+        raise StoreError(
+            "database scans and restores need POSIX file locking, which is not supported on "
+            "this platform yet. Run under Linux, macOS, WSL or the Docker image, or scan "
+            "without --db (report-only)."
+        )
     fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
     try:
-        if fcntl is not None:
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                raise StoreError("another scan or restore is running on this database") from None
+        os.fchmod(fd, 0o600)  # an existing lock file may have looser permissions
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise StoreError("another scan or restore is running on this database") from None
         yield
     finally:
         os.close(fd)
@@ -351,10 +358,16 @@ def add_asset(
 ) -> AssetRow:
     """Add an asset (address already validated by sentinel.scope).
 
-    Re-adding a soft-deleted asset restores it with the new attestation.
+    `authorized_by` is a self-declared attestation recorded for audit; Sentinel
+    cannot verify ownership. Re-adding a soft-deleted asset requires a new one.
     """
-    if not authorized_by.strip():
+    authorized_by = authorized_by.strip()
+    if not authorized_by:
         raise StoreError("authorized_by is required")
+    if len(authorized_by) > MAX_ATTESTATION_CHARS or not authorized_by.isprintable():
+        raise StoreError(
+            f"authorized_by must be printable text of at most {MAX_ATTESTATION_CHARS} characters"
+        )
     now = _now()
     existing = get_asset(conn, address)
     with transaction(conn):
@@ -364,13 +377,13 @@ def add_asset(
             conn.execute(
                 "UPDATE assets SET deleted_at = NULL, enabled = 1, authorized_by = ?,"
                 " authorized_at = ?, label = ?, scope_note = ?, updated_at = ? WHERE id = ?",
-                (authorized_by.strip(), now, label, note, now, existing.id),
+                (authorized_by, now, label, note, now, existing.id),
             )
         else:
             conn.execute(
                 "INSERT INTO assets (address, family, label, authorized_by, authorized_at,"
                 " scope_note, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (address, family, label, authorized_by.strip(), now, note, now, now),
+                (address, family, label, authorized_by, now, note, now, now),
             )
     asset = get_asset(conn, address)
     assert asset is not None
