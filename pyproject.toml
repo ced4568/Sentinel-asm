@@ -1,5 +1,5 @@
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling==1.33.0"]  # hash-pinned with its deps in build-constraints.txt
 build-backend = "hatchling.build"
 
 [project]

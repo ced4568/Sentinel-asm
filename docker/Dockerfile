@@ -11,12 +11,17 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# Install exactly the locked runtime dependencies, then the project (not editable).
+# Install exactly the locked runtime dependencies, then the project.
 COPY --from=uv /uv /usr/local/bin/uv
-COPY pyproject.toml uv.lock README.md ./
+COPY pyproject.toml uv.lock README.md build-constraints.txt ./
 COPY src/ src/
-RUN uv sync --locked --no-dev --no-editable \
-    && rm /usr/local/bin/uv
+# Locked runtime deps (hash-checked), then the project built as a wheel with a
+# hash-pinned build backend, installed without resolving anything else.
+RUN uv sync --locked --no-dev --no-install-project \
+    && uv build --wheel --no-cache --out-dir /tmp/dist \
+         --build-constraints build-constraints.txt --require-hashes \
+    && uv pip install --python /app/.venv/bin/python --no-deps /tmp/dist/*.whl \
+    && rm -rf /tmp/dist /usr/local/bin/uv build-constraints.txt
 
 COPY config/config.example.yaml config/config.example.yaml
 COPY config/logging.yaml config/logging.yaml
