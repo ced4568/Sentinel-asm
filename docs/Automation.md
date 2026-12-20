@@ -47,6 +47,8 @@ Useful if you want scan history tracked in a repo rather than (or in addition to
 
 ```yaml
 name: Sentinel Scan
+permissions:
+  contents: read
 on:
   schedule:
     - cron: "0 6 * * *"
@@ -56,19 +58,18 @@ jobs:
   scan:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          python-version: "3.11"
-      - run: pip install -e .
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: pip install .
       - run: sentinel scan
         env:
           SHODAN_API_KEY: ${{ secrets.SHODAN_API_KEY }}
-          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
-      - uses: actions/upload-artifact@v4
-        with:
-          name: sentinel-reports
-          path: reports/
+      # Keep reports out of public artifact storage. In a private repository,
+      # upload them with a short retention-days, or copy them to private storage.
 ```
 
 Note: this is separate from the CI workflow in [`.github/workflows/`](../.github/workflows/), which runs tests/lint on every push — this one runs the actual scan.

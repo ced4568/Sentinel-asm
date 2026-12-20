@@ -11,15 +11,15 @@ Both have `.example` templates checked into the repo. Copy them and fill in your
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `targets` | list[str] | `[]` | Hostnames, IPs, or CIDR ranges to query Shodan for. Ignored if `netbox.enabled` is true and NetBox returns results. |
-| `netbox.enabled` | bool | `false` | Pull targets from NetBox instead of the static list. |
-| `netbox.url` | str | — | Base URL of your NetBox instance. |
+| `targets` | list[str] | `[]` | Single IPv4/IPv6 addresses to look up in Shodan. Hostnames and CIDR ranges are **not supported yet** (planned for v0.4.0) and produce a per-target error. |
+| `netbox.enabled` | bool | `false` | *(planned for v0.7.0; currently ignored)* |
+| `netbox.url` | str | — | *(planned; currently ignored)* |
 | `reports.output_dir` | str | `./reports` | Where generated reports are written. |
 | `reports.format` | str | `markdown` | `markdown`, `json`, or `both`. |
-| `cve_lookup.enabled` | bool | `true` | Cross-reference discovered service banners against known CVEs. |
-| `cve_lookup.source` | str | `nvd` | `nvd` or `vulners`. |
-| `ssl_monitor.enabled` | bool | `true` | Track certificate expiry on discovered hosts. |
-| `ssl_monitor.warn_days_before_expiry` | int | `21` | Flag certs expiring within this window. |
+| `cve_lookup.enabled` | bool | `true` | *(currently ignored)* CVE IDs come from Shodan's own `vulns` tags. |
+| `cve_lookup.source` | str | `nvd` | *(planned; currently ignored)* |
+| `ssl_monitor.enabled` | bool | `true` | *(planned for v0.4.0; currently ignored)* |
+| `ssl_monitor.warn_days_before_expiry` | int | `21` | *(planned; currently ignored)* |
 | `prometheus.enabled` | bool | `false` | Start the metrics exporter. *(planned — not yet implemented)* |
 | `discord.enabled` | bool | `false` | Send notifications to a Discord webhook. *(planned — not yet implemented)* |
 
@@ -28,8 +28,8 @@ Both have `.example` templates checked into the repo. Copy them and fill in your
 | Variable | Required | Description |
 |---|---|---|
 | `SHODAN_API_KEY` | Live mode only | Your Shodan API key. |
-| `DISCORD_WEBHOOK` | If `discord.enabled` | Discord webhook URL for notifications. |
-| `NETBOX_TOKEN` | If `netbox.enabled` | NetBox API token. |
+| `DISCORD_WEBHOOK` | No | *(planned for v0.5.0; currently unused)* |
+| `NETBOX_TOKEN` | No | *(planned for v0.7.0; currently unused)* |
 
 ## Runtime environment variables
 
