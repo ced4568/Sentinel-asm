@@ -31,7 +31,7 @@ Out of scope: a compromised host or root user, the correctness of Shodan's data,
 | T4 | XSS through provider strings | All output HTML-escaped; CSP allows no scripts; raw banners never rendered | `test_provider_strings_are_escaped` |
 | T5 | SQL injection | Parameterized queries only; scan id must be digits | `test_store.py::test_hostile_text_is_stored_literally`, `test_specific_scan_and_bad_scan_ids` |
 | T6 | Synthetic data mixed with live data | Demo never opens a DB; demo results are flagged and refused by the store; DB must be stamped `dataset=live` | `test_cross_mode.py` (5 tests) |
-| T7 | Out-of-scope or accidental targets | Inventory admits only public single IPs, with an attestation | `test_scope.py`, `test_asset_add_refuses_out_of_scope_targets` |
+| T7 | Out-of-scope or accidental targets | Inventory admits only public single IPs, with an attestation; scope is re-checked at scan time and the scan fails closed | `test_scope.py`, `test_asset_add_refuses_out_of_scope_targets`, `test_inventory_scan_refuses_out_of_scope_rows` |
 | T8 | Target string injected into the provider URL | Only parsed `ipaddress` values reach the URL | `test_non_ip_targets_never_reach_the_network` |
 | T9 | Provider hangs or floods | Connect/read timeouts, bounded retries with jitter, `Retry-After` capped, 1 req/s, 10 MiB response cap, overall scan deadline | `test_request_uses_explicit_timeouts_and_no_redirects`, `test_5xx_retries_are_bounded_with_backoff`, `test_oversized_response_is_rejected`, `test_overall_deadline_stops_further_lookups` |
 | T10 | Malformed provider data hides or crashes results | Defensive parsing; per-asset `error` state; the scan continues | `test_bad_responses_are_errors`, `test_observed_host_parses_services_freshness_and_cvss` |

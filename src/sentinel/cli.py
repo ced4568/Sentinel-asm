@@ -142,6 +142,26 @@ def _run_live(
     )
 
 
+def _require_in_scope(addresses: list[str]) -> None:
+    """Fail closed if any inventory row no longer passes scope rules.
+
+    `asset add` already validates, but rows can arrive another way (restored
+    backup, manual edit, documentation opt-in since revoked).
+    """
+    allow_doc = allow_documentation_addresses()
+    bad = []
+    for address in addresses:
+        try:
+            parse_scope_target(address, allow_documentation=allow_doc)
+        except ScopeError:
+            bad.append(address)
+    if bad:
+        raise click.ClickException(
+            f"Inventory has out of scope address(es): {', '.join(bad)}. "
+            "Remove them with `sentinel asset remove` before scanning. Nothing was looked up."
+        )
+
+
 def _scan_inventory(
     db_path: Path, retention_days: int, client: Any, deadline: float, run_scan: Any
 ) -> ScanResult:
@@ -155,6 +175,7 @@ def _scan_inventory(
                     raise click.ClickException(
                         "No enabled assets in the inventory. Add one with `sentinel asset add`."
                     )
+                _require_in_scope(addresses)
                 scan_id = store.begin_scan(conn, "shodan", datetime.now(UTC))
                 try:
                     result: ScanResult = run_scan(

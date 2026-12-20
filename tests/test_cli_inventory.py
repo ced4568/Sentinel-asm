@@ -179,3 +179,26 @@ def test_aborted_scan_is_recorded_as_failed(env, monkeypatch):
     result = CliRunner().invoke(main, ["scan", "--config", "config.yaml"], env=env)
     assert result.exit_code != 0
     assert "failed" in run(["db", "status"], env).output
+
+
+@responses.activate
+def test_inventory_scan_refuses_out_of_scope_rows(env):
+    """Scope is re-checked at scan time: rows that bypassed `asset add` (manual
+    edit, restored DB, opt-in since revoked) stop the scan before any lookup."""
+    import sqlite3
+
+    _setup_inventory(env)
+    with sqlite3.connect(env["SENTINEL_DB"]) as conn:
+        conn.execute("UPDATE assets SET address = '10.0.0.5' WHERE address = '203.0.113.11'")
+
+    result = run(["scan", "--config", "config.yaml"], env)
+    assert result.exit_code == 1
+    assert "10.0.0.5" in result.output and "out of scope" in result.output
+    assert len(responses.calls) == 0
+
+    del env["SENTINEL_ALLOW_DOC_ADDRESSES"]  # opt-in revoked: doc addresses now out of scope
+    with sqlite3.connect(env["SENTINEL_DB"]) as conn:
+        conn.execute("DELETE FROM assets WHERE address = '10.0.0.5'")
+    result = run(["scan", "--config", "config.yaml"], env)
+    assert result.exit_code == 1 and "203.0.113.10" in result.output
+    assert len(responses.calls) == 0
