@@ -31,6 +31,7 @@ dev = [
     "ruff>=0.6",
     "mypy>=1.10",
     "responses>=0.25",
+    "pip-audit>=2.7",
 ]
 
 [project.scripts]
@@ -49,6 +50,9 @@ select = ["E", "F", "I", "UP", "B"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.coverage.report]
+fail_under = 90
 
 [tool.mypy]
 python_version = "3.11"

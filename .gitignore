@@ -18,6 +18,11 @@ htmlcov/
 .coverage
 .coverage.*
 
+# Private planning / operational notes must live OUTSIDE this repo.
+# These entries are only a safety net.
+Plans/
+private/
+
 # Reports and scan output (contain live infrastructure data — don't commit)
 reports/
 *.log

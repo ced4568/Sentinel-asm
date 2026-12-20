@@ -1,22 +1,30 @@
 # Roadmap
 
+Sentinel is a passive, self-hosted ASM tool for addresses you are authorized to monitor. Each release has an acceptance gate. A release ships only when its gate passes with mocked providers and synthetic data.
+
+**Security prerequisite, regardless of version order:** live data is never exposed over a network without authentication. Until authentication ships (no later than v0.8.0), the live viewer binds to loopback only. Remote access means an SSH tunnel or a private overlay network to that loopback port, never a public reverse proxy. The public demo is synthetic only.
+
 ## Done
 
-- [x] **Shodan API client** — host lookups and search, wrapped with typed results (`sentinel.shodan_client`)
-- [x] **Markdown/JSON report generation** — point-in-time exposure reports (`sentinel.reports`)
+- **v0.1.0**: Shodan client for single-IP host lookups; Markdown/JSON reports.
+- **v0.2.0**: synthetic demo mode, `sentinel-web` (`/healthz`, demo report), runtime settings.
 
-## In progress / planned
+## Planned
 
-- [ ] **Prometheus metrics exporter** — see [ADR-003](../ADRs/ADR-003-prometheus-for-metrics.md)
-- [ ] **Grafana dashboards** — see [ADR-004](../ADRs/ADR-004-grafana-dashboards.md), depends on the metrics exporter
-- [ ] **Discord notifications** — diff-based alerts on new exposure (new open port, new CVE match, cert nearing expiry)
-- [ ] **NetBox integration** — pull targets from NetBox inventory instead of a static list, reconcile discovered assets against known devices; see [ADR-005](../ADRs/ADR-005-netbox-integration.md)
-- [ ] **Web UI** — browse scan history and findings without reading raw Markdown/JSON reports
+| Release | Deliverables | Acceptance gate |
+|---|---|---|
+| v0.3.0 | Asset inventory (single public IPs, with authorization attestation), SQLite persistence, schema migrations with automatic pre-migration backup, observation history, backup/restore/prune/purge, provider freshness and confidence indicators (observed / not indexed / lookup failed / stale), bounded provider timeouts and retries, loopback-only read-only live viewer | CRUD, migration and restore tests, provenance fields, no cross-mode (demo/live) leakage, no secrets in logs/errors/reports, v0.2.0 CLI and `/healthz` compatibility |
+| v0.4.0 | Policy engine (per-asset allowed ports), finding lifecycle, change detection, IPv4/IPv6 comparison, **hostname resolution and authorized CIDR expansion** with explicit scope rules, **certificate expiry monitoring**, authoritative CVSS severity | Added/removed/unknown/stale observation tests; exception expiry; no diff across missing data |
+| v0.5.0 | ntfy and Discord adapters, notification outbox, deduplication, retry/backoff, redaction | Mock delivery, failure recovery, no secrets in logs, SSRF protection for configurable URLs |
+| v0.6.0 | Prometheus metrics, Grafana dashboards, structured logs | Bounded label cardinality, dashboard import, no sensitive labels |
+| v0.7.0 | NetBox read-only inventory reconciliation | Mock API, pagination, mapping, conflict handling; no writeback |
+| v0.8.0 | **Basic authentication** (prerequisite for any remote live access), scheduler, job locking, quotas, report exports, hardened deployment with **secure deployment documentation** | Unauthenticated access denied, job locking, missed-job handling, backup/restore drill in container |
+| v0.9.0 | Roles, authorization matrix, audit trail, multi-organization design and isolation | Authorization matrix tests, tenant isolation negative tests |
+| v1.0.0 | Stable community release: **release support and migration policy**, **SBOM**, **dependency and license inventory**, packaging, hardening, docs | Full regression, dependency and secret scans, clean install, restore drill, maintainer release approval |
 
-## Sequencing rationale
-
-NetBox integration and the Prometheus/Grafana pair are independent of each other and can land in either order. Discord notifications depend on the diff logic already used by the report generator, so it's a relatively small lift once prioritized. The Web UI is intentionally last — it's the most effort for the least immediate value versus just reading a Markdown report, and its design will be informed by actually using the CLI/reports for a while first.
+Ongoing from v0.2.x: CI with SHA-pinned actions, locked dependencies, `pip-audit`, gitleaks, reproducible wheels, and a [vulnerability disclosure policy](../SECURITY.md).
 
 ## Not planned
 
-- **Active scanning** (port scanning, banner grabbing directly against targets). Sentinel is intentionally a passive-data consumer of Shodan's existing index — see [ADR-001](../ADRs/ADR-001-use-python.md) and the security notes in [Configuration](Configuration.md) for why.
+- **Active scanning** (port scanning, banner grabbing, exploitation against targets). Sentinel only consumes Shodan's existing index.
+- **Automatic remediation** (firewall or network changes). Sentinel reports; people decide.
