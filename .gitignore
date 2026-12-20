@@ -25,7 +25,7 @@ private/
 
 # Reports and scan output (contain live infrastructure data — don't commit)
 reports/
-data/
+/data/
 *.db
 *.db-journal
 *.db.lock
