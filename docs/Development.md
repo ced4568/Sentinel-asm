@@ -3,10 +3,10 @@
 ## Local setup
 
 ```bash
-git clone https://github.com/ced4568/sentinel-asm.git
-cd sentinel-asm
-python -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev]"
+git clone https://github.com/ced4568/Sentinel-asm.git
+cd Sentinel-asm
+uv sync --locked --extra dev        # creates .venv from uv.lock
+source .venv/bin/activate
 cp config/config.example.yaml config/config.yaml
 cp .env.example .env
 ```
@@ -15,8 +15,10 @@ cp .env.example .env
 
 ```bash
 pytest
-pytest --cov=sentinel --cov-report=term-missing
+pytest --cov=sentinel --cov-report=term-missing   # CI fails below 90%
 ```
+
+Tests never contact Shodan or any real host. Provider behaviour is tested with mocked HTTP responses and synthetic fixtures.
 
 ## Linting and formatting
 
@@ -26,7 +28,21 @@ ruff format .
 mypy src/
 ```
 
-All three run in CI on every push — see [`.github/workflows/`](../.github/workflows/).
+## What CI runs
+
+See [`.github/workflows/ci.yaml`](../.github/workflows/ci.yaml). Every push and pull request runs:
+
+- ruff, `ruff format --check`, mypy and pytest with coverage on Python 3.11, 3.12 and 3.13, from `uv.lock`;
+- `pip-audit` against the hash-pinned lockfile export;
+- gitleaks over the full git history (pinned release binary, checksum-verified);
+- `scripts/reproducible-build.sh --test`: two clean wheel builds must be bit-identical, then the tests run against the installed wheel;
+- a Docker build that asserts the image runs as a non-root user.
+
+All actions are pinned to full commit SHAs and the workflow token is read-only. Update a pinned action by resolving the new tag's commit SHA and keeping the tag as a trailing comment.
+
+## Dependencies
+
+Add or change dependencies in `pyproject.toml`, then run `uv lock` and commit `uv.lock`. CI installs with `--locked`, so a stale lockfile fails the build.
 
 ## Project structure
 
@@ -42,7 +58,11 @@ See [Architecture](Architecture.md) for the module layout and how pieces fit tog
 
 ## Release process
 
-1. Update `CHANGELOG.md` under a new version heading.
-2. Bump `version` in `pyproject.toml`.
-3. Tag: `git tag vX.Y.Z && git push --tags`.
-4. GitHub Actions builds and attaches release artifacts (once the release workflow lands — see [Roadmap](Roadmap.md)).
+Releases need maintainer approval of the exact commit.
+
+1. Update `CHANGELOG.md` under a new version heading and bump `version` in `pyproject.toml` and `src/sentinel/__init__.py`.
+2. Merge to `main` with CI green.
+3. Run `scripts/reproducible-build.sh --test` on the merge commit and record the wheel SHA-256 from `dist/SHA256SUMS`.
+4. Create an annotated tag whose message includes the wheel hash and `SOURCE_DATE_EPOCH`.
+
+Nothing is published to PyPI or a container registry yet.
