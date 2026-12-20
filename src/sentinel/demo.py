@@ -17,7 +17,15 @@ from importlib import resources
 from typing import Any
 
 from sentinel.findings import cve_findings
-from sentinel.models import Asset, Finding, HostResult, ScanResult, ServiceBanner
+from sentinel.models import (
+    STATE_OBSERVED,
+    Asset,
+    AssetStatus,
+    Finding,
+    HostResult,
+    ScanResult,
+    ServiceBanner,
+)
 
 DEMO_DATA_PACKAGE = "sentinel.data"
 DEMO_DATA_FILE = "demo_scan.json"
@@ -48,6 +56,7 @@ def _parse_host(raw: dict[str, Any]) -> HostResult:
             version=svc.get("version"),
             banner=svc.get("banner"),
             cve_ids=list(svc.get("cve_ids", [])),
+            cvss={str(k): float(v) for k, v in svc.get("cvss", {}).items()},
         )
         for svc in raw.get("services", [])
     ]
@@ -79,4 +88,7 @@ def load_demo_scan() -> ScanResult:
         assets=[Asset(target=h.ip) for h in hosts],
         hosts=hosts,
         findings=findings,
+        statuses=[AssetStatus(h.ip, STATE_OBSERVED) for h in hosts],
+        provider="synthetic",
+        synthetic=True,
     )

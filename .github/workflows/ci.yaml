@@ -37,6 +37,7 @@ jobs:
       - run: uv run --no-sync ruff format --check .
       - run: uv run --no-sync mypy src
       - run: uv run --no-sync pytest --cov=sentinel --cov-report=term-missing
+      - run: SENTINEL=.venv/bin/sentinel scripts/restore-drill.sh
 
   audit:
     name: dependency audit

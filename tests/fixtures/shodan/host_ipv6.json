@@ -1,0 +1,7 @@
+{
+  "_synthetic": "SYNTHETIC fixture. RFC 3849 address.",
+  "ip_str": "2001:db8::10",
+  "hostnames": [],
+  "last_update": "2025-01-01T00:00:00.000000",
+  "data": [{"port": 22, "transport": "tcp", "product": "OpenSSH", "version": "0.0-test"}]
+}
