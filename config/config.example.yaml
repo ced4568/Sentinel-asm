@@ -4,7 +4,7 @@
 
 # IP addresses you are authorized to monitor. Sentinel looks each one up in
 # Shodan's existing index (it never scans them). Single IPv4/IPv6 addresses only;
-# hostnames and CIDR ranges are not supported yet (planned for v0.4.0).
+# for CIDR blocks and hostnames use `sentinel scope add` with a database (SENTINEL_DB).
 # The values below are documentation addresses — replace them.
 targets:
   - 203.0.113.10
@@ -32,7 +32,7 @@ cve_lookup:
   enabled: true
   source: "nvd" # nvd | vulners
 
-# SSL/TLS certificate expiry monitoring — planned (v0.4.0); currently ignored.
+# Certificate expiry findings from the provider's indexed certificates (inventory scans only).
 ssl_monitor:
   enabled: true
   warn_days_before_expiry: 21

@@ -4,21 +4,21 @@ A self-hosted attack surface management (ASM) tool built with Python. Sentinel a
 
 Sentinel is **passive**: it only reads Shodan's existing index. It never port-scans, probes or exploits anything. Shodan data shows what Shodan saw at some point, not a live reachability test or confirmed vulnerability.
 
-## What works today (v0.3.0)
+## What works today (v0.4.0)
 
 - Shodan host lookups for single IPv4/IPv6 addresses, with timeouts, bounded retries, rate limiting and an overall scan deadline
 - Per-service port, transport, product, version and *seen* time, plus Shodan-tagged CVE IDs with CVSS-based severity (or `unknown`)
 - Explicit per-asset state: observed, **unknown (not indexed)**, **unknown (lookup failed)**, and stale-data flags. Missing data is never reported as "no exposure"
 - Opt-in **inventory and scan history** in SQLite (`SENTINEL_DB`): authorization attestation, history, retention, purge, verified backup/restore, safe migrations. See [Data](docs/Data.md)
+- **Exposure intelligence** (v0.4.0, with `SENTINEL_DB`): allowed-port policies, accepted baselines, change detection, a persisted finding lifecycle with audit trail, expiring exceptions, provider-observed certificate expiry/change, and an explicit UNKNOWN section. Missing or stale data never resolves a finding
+- **Bounded scope** (v0.4.0): authorized CIDR blocks of at most 256 addresses and hostnames that can never widen scope; at most 256 lookups per scan
 - Markdown and JSON reports (owner-only files; raw banners never exported)
 - Demo mode with bundled synthetic data (no API key, no network, no database)
 - `sentinel-web`: `GET /healthz`, a demo report page, and a **read-only, loopback-only live history viewer**
 
-**Not supported yet:** hostnames and CIDR ranges as targets. Shodan's host lookup takes a single IP, so these currently produce a per-target error. Planned for v0.4.0.
-
 ## Planned (not implemented)
 
-Policy checks, change detection, hostname/CIDR scope and certificate monitoring (v0.4.0); ntfy/Discord notifications (v0.5.0); Prometheus metrics and Grafana dashboards (v0.6.0); NetBox read-only reconciliation (v0.7.0); authentication (no later than v0.8.0). Config keys for these features exist in `config.example.yaml` but currently do nothing. See [`docs/Roadmap.md`](docs/Roadmap.md).
+ntfy/Discord notifications (v0.5.0); Prometheus metrics and Grafana dashboards (v0.6.0); NetBox read-only reconciliation (v0.7.0); authentication (no later than v0.8.0). Config keys for these features exist in `config.example.yaml` but currently do nothing. See [`docs/Roadmap.md`](docs/Roadmap.md).
 
 ## How it runs
 
@@ -95,6 +95,7 @@ More detail: [`docs/demo.md`](docs/demo.md).
 | [Demo mode](docs/demo.md) | Synthetic data, demo/live separation, web front end |
 | [Data](docs/Data.md) | Inventory, history states, schema, retention, backup/restore, report schema changes |
 | [Threat model](docs/ThreatModel.md) | Threats, controls and the tests that enforce them |
+| [Release v0.4.0](docs/Release-v0.4.0.md) | Release notes, upgrade from 0.3.0, rollback, known limitations |
 | [Release v0.3.0](docs/Release-v0.3.0.md) | Release notes, upgrade steps, rollback, known limitations |
 | [Security policy](SECURITY.md) | Reporting vulnerabilities, supported versions |
 

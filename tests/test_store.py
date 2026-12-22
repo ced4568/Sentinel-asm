@@ -145,14 +145,15 @@ def test_upgrade_takes_pre_migration_backup_and_is_atomic(db, monkeypatch):
     )
     monkeypatch.setattr(store, "SCHEMA_VERSION", len(store.MIGRATIONS))
 
+    current = store.SCHEMA_VERSION
     with closing(store.open_db(path)) as upgraded:
-        assert upgraded.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert upgraded.execute("PRAGMA user_version").fetchone()[0] == current
         assert "owner" in [r[1] for r in upgraded.execute("PRAGMA table_info(assets)")]
 
-    backup = path.with_name("sentinel.db.pre-v2.bak")
+    backup = path.with_name(f"sentinel.db.pre-v{current}.bak")
     assert _mode(backup) == 0o600
     with closing(sqlite3.connect(backup)) as old:
-        assert old.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert old.execute("PRAGMA user_version").fetchone()[0] == current - 1
         assert old.execute("SELECT count(*) FROM assets").fetchone()[0] == 1
 
 
@@ -160,17 +161,18 @@ def test_failed_migration_rolls_back_and_leaves_database_usable(db, monkeypatch)
     path, conn = db
     _add(conn)
     conn.close()
+    original = list(store.MIGRATIONS)
     broken = "ALTER TABLE assets ADD COLUMN owner TEXT; SELECT * FROM no_such_table"
-    monkeypatch.setattr(store, "MIGRATIONS", [*store.MIGRATIONS, broken])
-    monkeypatch.setattr(store, "SCHEMA_VERSION", 2)
+    monkeypatch.setattr(store, "MIGRATIONS", [*original, broken])
+    monkeypatch.setattr(store, "SCHEMA_VERSION", len(original) + 1)
 
     with pytest.raises(sqlite3.OperationalError):
         store.open_db(path)
 
-    monkeypatch.setattr(store, "MIGRATIONS", store.MIGRATIONS[:1])
-    monkeypatch.setattr(store, "SCHEMA_VERSION", 1)
+    monkeypatch.setattr(store, "MIGRATIONS", original)
+    monkeypatch.setattr(store, "SCHEMA_VERSION", len(original))
     with closing(store.open_db(path)) as again:
-        assert again.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert again.execute("PRAGMA user_version").fetchone()[0] == len(original)
         assert "owner" not in [r[1] for r in again.execute("PRAGMA table_info(assets)")]
         assert len(store.list_assets(again)) == 1
 
@@ -179,7 +181,7 @@ def test_readonly_open_refuses_unmigrated_database(db, monkeypatch):
     path, conn = db
     conn.close()
     monkeypatch.setattr(store, "MIGRATIONS", [*store.MIGRATIONS, "SELECT 1"])
-    monkeypatch.setattr(store, "SCHEMA_VERSION", 2)
+    monkeypatch.setattr(store, "SCHEMA_VERSION", len(store.MIGRATIONS))
     with pytest.raises(store.StoreError, match="migrate"):
         store.open_db(path, readonly=True)
 

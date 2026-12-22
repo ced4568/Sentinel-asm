@@ -29,7 +29,7 @@ SEVERITY_ORDER = {
 class Asset:
     """A single target being monitored."""
 
-    target: str  # IP address (hostnames/CIDR not supported until v0.4.0)
+    target: str  # single IP address (scope entries expand to these)
     netbox_device_id: int | None = None
 
 
@@ -48,6 +48,10 @@ class ServiceBanner:
     cvss: dict[str, float] = field(default_factory=dict)  # CVE id -> provider CVSS score
     seen_at: datetime | None = None  # when the provider observed this service
     evidence_sha256: str | None = None  # SHA-256 of the raw banner, for change tracking
+    # TLS certificate as indexed by the provider (never a live handshake).
+    cert_sha256: str | None = None
+    cert_not_after: datetime | None = None
+    cert_subject: str | None = None
 
 
 @dataclass
