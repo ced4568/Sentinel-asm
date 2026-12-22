@@ -174,7 +174,7 @@ def test_client_default_is_unchanged():
 
 
 @pytest.fixture
-def env(tmp_path, monkeypatch):
+def env(tmp_path, monkeypatch, fast_provider):
     monkeypatch.chdir(tmp_path)
     (tmp_path / "config.yaml").write_text("reports:\n  output_dir: ./out\n  format: json\n")
     (tmp_path / ".env").write_text("")
