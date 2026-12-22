@@ -5,7 +5,9 @@ from __future__ import annotations
 import functools
 import logging
 import logging.config
+import math
 import os
+import time
 from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
@@ -21,9 +23,11 @@ from sentinel.exposure import ExposureSummary, evaluate_scan, unusable_reason
 from sentinel.models import Finding, ScanResult
 from sentinel.reports import generate_json_report, generate_markdown_report
 from sentinel.scope import (
+    DNS_TIMEOUT_SECONDS,
     MAX_LOOKUPS_PER_SCAN,
     ScopeError,
     expand_cidr,
+    parse_hostname,
     parse_ip,
     parse_scope_target,
     resolve_hostname,
@@ -203,15 +207,32 @@ def _require_in_scope(
         )
 
 
-def _inventory_targets(conn: Any, resolver: Any = None) -> tuple[list[str], list[Finding]]:
+def _inventory_targets(
+    conn: Any,
+    resolver: Any = None,
+    *,
+    dns_timeout_s: float = DNS_TIMEOUT_SECONDS,
+    budget_s: float = math.inf,
+    monotonic: Any = time.monotonic,
+) -> tuple[list[str], list[Finding]]:
     """Enabled assets plus authorized scope entries, as single addresses to look up.
 
     CIDR entries expand (bounded) into inventory rows carrying the entry's attestation.
     Hostnames never add targets: an address they resolve to is looked up only if it
     is already authorized; anything else becomes a `dns_out_of_scope` finding.
+    Each name gets at most `dns_timeout_s`, and all names together at most `budget_s`;
+    a name that times out or is skipped for lack of budget is a `dns_error`, never clean.
+    Every scope entry is re-validated first: a hand-edited, invalid entry stops the
+    scan before anything is written or resolved.
     """
     allow_doc = allow_documentation_addresses()
+    end = monotonic() + budget_s
     entries = store.list_scope_entries(conn, enabled_only=True)
+    for entry in entries:  # fail closed on hand-edited rows, before any write
+        if entry.kind == "host":
+            parse_hostname(entry.value)
+        elif entry.kind != "cidr":
+            raise ScopeError(f"scope entry {entry.id} has unknown kind {entry.kind!r}")
     live_entries = {e.id for e in entries}
     targets = {
         a.address
@@ -236,8 +257,15 @@ def _inventory_targets(conn: Any, resolver: Any = None) -> tuple[list[str], list
         if row is not None:
             targets.add(row.address)
     for entry in (e for e in entries if e.kind == "host"):
+        timeout = min(dns_timeout_s, end - monotonic())
+        if timeout <= 0:
+            detail = "not resolved (scan time budget exhausted); its addresses were not checked"
+            extra.append(Finding("dns_error", entry.value, detail, "warning"))
+            continue
         try:
-            resolved = resolve_hostname(entry.value, resolver or system_resolver)
+            resolved = resolve_hostname(
+                entry.value, resolver or functools.partial(system_resolver, timeout_s=timeout)
+            )
         except ScopeError as exc:
             extra.append(Finding("dns_error", entry.value, str(exc), "warning"))
             continue
@@ -266,7 +294,11 @@ def _scan_inventory(
         with store.scan_lock(db_path):
             conn = store.open_db(db_path)
             try:
-                addresses, dns_findings = _inventory_targets(conn)
+                started = time.monotonic()
+                addresses, dns_findings = _inventory_targets(
+                    conn, dns_timeout_s=cfg.history.dns_timeout_seconds, budget_s=deadline
+                )
+                deadline = max(0.0, deadline - (time.monotonic() - started))
                 if not addresses:
                     raise click.ClickException(
                         "No enabled assets in the inventory. Add one with `sentinel asset add`."
