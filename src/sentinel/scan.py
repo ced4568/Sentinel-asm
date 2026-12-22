@@ -10,8 +10,8 @@ from __future__ import annotations
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import replace
-from datetime import UTC, datetime
 
+from sentinel import clock as wallclock
 from sentinel.findings import cve_findings, not_indexed_finding, scan_error_finding
 from sentinel.models import (
     STATE_ERROR,
@@ -43,7 +43,7 @@ def run_scan(
     Targets not reached before the deadline are recorded as errors. A lookup
     already in flight is bounded by the provider's own timeouts and retries.
     """
-    started_at = datetime.now(UTC)
+    started_at = wallclock.now()
     deadline = clock() + deadline_s
     assets: list[Asset] = []
     hosts: list[HostResult] = []
@@ -81,7 +81,7 @@ def run_scan(
 
     return ScanResult(
         started_at=started_at,
-        finished_at=datetime.now(UTC),
+        finished_at=wallclock.now(),
         assets=assets,
         hosts=hosts,
         findings=findings,

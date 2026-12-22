@@ -138,14 +138,14 @@ def env(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     # Fixture data is dated 2026-12-01: a wide freshness window keeps these tests date-proof.
     (tmp_path / "config.yaml").write_text(
-        "reports:\n  output_dir: ./out\n  format: both\nhistory:\n  stale_after_days: 36500\n"
+        "reports:\n  output_dir: ./out\n  format: both\nhistory:\n  stale_after_days: 30\n"
     )
     (tmp_path / ".env").write_text("")
     e = {
         "SENTINEL_DB": str(tmp_path / "data" / "sentinel.db"),
         "SENTINEL_ALLOW_DOC_ADDRESSES": "1",
         "SHODAN_API_KEY": CANARY_KEY,
-        "SENTINEL_STALE_AFTER_DAYS": "36500",
+        "SENTINEL_STALE_AFTER_DAYS": "30",
     }
     assert run(["db", "init"], e).exit_code == 0
     return e
