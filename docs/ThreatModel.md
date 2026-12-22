@@ -51,7 +51,7 @@ Out of scope: a compromised host or root user, the correctness of Shodan's data,
 | T25 | Viewer exposure panels leak or act | Active findings, UNKNOWN exposure and changes computed by `exposure.view_scan`, which writes nothing, over the per-request read-only connection; every provider string HTML-escaped; GET/HEAD only, no action routes, no forms or scripts; the same loopback bind and Host allowlist as every live route | `test_web_exposure.py` (16 tests: escaping, DB unchanged byte-for-byte, no write methods or action routes, Host check on panels, stale scan read later) |
 | T16 | Supply chain | `uv.lock` with hashes, hash-pinned build backend (`build-constraints.txt`), SHA-pinned actions, digest-pinned images, read-only token, pip-audit, gitleaks, reproducible wheel, SBOM and licence gate | CI |
 
-## Residual risks (accepted for v0.4.0)
+## Residual risks (accepted for v0.4.1)
 
 - **No authentication.** Anyone who can reach the loopback port (any local user, or anyone with an SSH tunnel) can read live data. Mitigations: loopback only, Host check. Authentication is planned no later than v0.8.0 and is a prerequisite for any remote access. **Do not put the live viewer behind a public reverse proxy.**
 - **The key travels in the URL query** (a Shodan API requirement). It is protected by TLS, but any HTTPS-intercepting proxy in the path would see it.

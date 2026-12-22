@@ -8,7 +8,24 @@ Releases are git tags only; nothing is published to PyPI or a container registry
 
 ## [Unreleased]
 
-## [0.4.0] - Unreleased
+## [0.4.1] - Unreleased
+
+Hardening patch. No schema change and no new dependencies. See [docs/Release-v0.4.1.md](docs/Release-v0.4.1.md) and [docs/ThreatModel.md](docs/ThreatModel.md) (T23–T25).
+
+### Added
+- `history.dns_timeout_seconds` (default 5). Hostname resolution runs in an isolated child process that is killed at the limit. All names share `scan_deadline_seconds`, and DNS time is deducted from the provider budget.
+- `sentinel scope disable|enable <id>`. `scope list` shows the state and the derived-asset count.
+- Opt-in `require_scope` and `allow_documentation` on `run_scan` and `ShodanClient` (off by default; the CLI turns them on).
+- Live viewer: read-only *Active exposure findings*, *Unknown exposure* and *Exposure changes* sections.
+- `sentinel.clock.now()` as the single wall-clock source, plus date-shift (+1 y, +5 y), provider entry-point and authorization-matrix regression suites.
+
+### Fixed
+- The scan summary counted only not-indexed and failed lookups as UNKNOWN. Stale and undated observations now count too.
+- Hand-edited invalid hostname or CIDR scope rows now stop the scan before any resolution, request or write.
+- DNS timeouts, an exhausted scan budget and malformed resolver answers are `dns_error` findings, never empty results.
+
+
+## [0.4.0] - 2026-12-22
 
 Exposure intelligence. See [docs/Data.md](docs/Data.md#exposure-intelligence-v040), [docs/Release-v0.4.0.md](docs/Release-v0.4.0.md) and [docs/ThreatModel.md](docs/ThreatModel.md) (T17–T21).
 
