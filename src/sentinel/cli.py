@@ -8,17 +8,16 @@ import logging.config
 import os
 from collections.abc import Callable
 from contextlib import closing
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import click
 import yaml
 
-from sentinel import store
+from sentinel import clock, store
 from sentinel.config import ConfigError, ReportsConfig, load_config
 from sentinel.demo import DEMO_BANNER, DemoDataError, load_demo_scan
-from sentinel.exposure import ExposureSummary, evaluate_scan
+from sentinel.exposure import ExposureSummary, evaluate_scan, unusable_reason
 from sentinel.models import Finding, ScanResult
 from sentinel.reports import generate_json_report, generate_markdown_report
 from sentinel.scope import (
@@ -146,9 +145,21 @@ def _run_live(
         result = run_scan(scan_targets, client.lookup_host, deadline_s=deadline)
 
     click.echo(f"Scanned {len(result.hosts)} host(s), {len(result.findings)} finding(s).")
-    unknown = [s for s in result.statuses if s.state != "observed"]
+    stale_days = cfg.history.stale_after_days
+    unknown = [
+        s
+        for s in result.statuses
+        if unusable_reason(
+            s.state,
+            s.provider_last_update.isoformat() if s.provider_last_update else None,
+            result.started_at,
+            stale_days,
+        )
+    ]
     if unknown:
-        click.echo(f"{len(unknown)} asset(s) UNKNOWN (not indexed or lookup failed).")
+        click.echo(
+            f"{len(unknown)} asset(s) UNKNOWN (not indexed, lookup failed, undated or stale)."
+        )
 
     if dry_run:
         click.echo("--dry-run set, no report written.")
@@ -261,7 +272,7 @@ def _scan_inventory(
                         "No enabled assets in the inventory. Add one with `sentinel asset add`."
                     )
                 _require_in_scope(addresses)
-                scan_id = store.begin_scan(conn, "shodan", datetime.now(UTC))
+                scan_id = store.begin_scan(conn, "shodan", clock.now())
                 try:
                     result: ScanResult = run_scan(
                         addresses, client.lookup_host, deadline_s=deadline

@@ -27,13 +27,13 @@ import logging
 import socketserver
 import sys
 from collections.abc import Callable, Iterable
-from datetime import UTC, datetime
+from datetime import datetime
 from html import escape
 from typing import Any
 from urllib.parse import parse_qs
 from wsgiref.simple_server import WSGIRequestHandler, WSGIServer, make_server
 
-from sentinel import __version__, store
+from sentinel import __version__, clock, store
 from sentinel.config import ConfigError
 from sentinel.demo import DEMO_BANNER, DemoDataError, load_demo_scan
 from sentinel.findings import is_stale, state_label
@@ -172,7 +172,7 @@ def render_index(
     stale_after_days: int = 30,
     now: datetime | None = None,
 ) -> bytes:
-    now = now or datetime.now(UTC)
+    now = now or clock.now()
     body = f'<div class="{banner_class}" role="status">{banner_html}</div>'
     if result is not None:
         body += (

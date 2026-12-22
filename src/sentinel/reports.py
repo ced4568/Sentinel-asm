@@ -9,9 +9,10 @@ from __future__ import annotations
 import json
 import os
 from dataclasses import asdict
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 
+from sentinel import clock
 from sentinel.exposure import ExposureSummary
 from sentinel.findings import is_stale, state_label
 from sentinel.models import SEVERITY_ORDER, ScanResult
@@ -59,7 +60,7 @@ def generate_markdown_report(
     `banner`, if given, is rendered as a prominent notice under the title
     (used to label demo reports as synthetic).
     """
-    now = now or datetime.now(UTC)
+    now = now or clock.now()
     lines: list[str] = []
     lines.append(f"# Sentinel Scan Report — {scan_result.started_at:%Y-%m-%d %H:%M}")
     lines.append("")

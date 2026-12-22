@@ -16,8 +16,9 @@ import json
 import re
 import sqlite3
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 
+from sentinel import clock
 from sentinel.findings import cvss_severity, is_stale
 from sentinel.models import STATE_NO_DATA, STATE_OBSERVED
 from sentinel.store import StoreError, _dt, _iso, _now, attestation, transaction
@@ -200,7 +201,7 @@ def add_exception(
     reason = attestation(reason, "reason")
     approved_by = attestation(approved_by, "approved_by")
     key = attestation(key, "key")
-    now = now or datetime.now(UTC)
+    now = now or clock.now()
     with transaction(conn):
         cur = conn.execute(
             "INSERT INTO exceptions (asset_id, kind, key, reason, approved_by, created_at,"
@@ -466,7 +467,7 @@ def evaluate_scan(
 
     `cert_warn_days=None` disables certificate expiry findings (ssl_monitor.enabled: false).
     """
-    now = now or datetime.now(UTC)
+    now = now or clock.now()
     summary = ExposureSummary()
     rows = conn.execute(
         "SELECT st.*, a.address FROM asset_scan_status st JOIN assets a ON a.id = st.asset_id"

@@ -1,4 +1,5 @@
 import json
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -7,6 +8,37 @@ FIXTURES = Path(__file__).parent / "fixtures"
 
 # Canary used to prove the API key never leaks. Not a real key.
 CANARY_KEY = "CANARY-shodan-key-0123456789abcdef"  # gitleaks:allow (fake canary, never a real key)
+
+
+# Fixtures are dated 2026-12-01. Every test runs on a clock pinned a few days
+# later, so freshness never depends on the day the suite is run.
+FIXTURE_NOW = datetime(2026, 12, 5, 12, 0, tzinfo=UTC)
+
+
+class FakeClock:
+    """Wall clock for tests. Ticks one second per read so timestamps stay ordered."""
+
+    def __init__(self, start: datetime) -> None:
+        self.current = start
+        self.tick = timedelta(seconds=1)
+
+    def __call__(self) -> datetime:
+        value = self.current
+        self.current += self.tick
+        return value
+
+    def set(self, when: datetime) -> None:
+        self.current = when
+
+    def advance(self, **delta: float) -> None:
+        self.current += timedelta(**delta)
+
+
+@pytest.fixture(autouse=True)
+def fake_clock(monkeypatch) -> FakeClock:
+    fake = FakeClock(FIXTURE_NOW)
+    monkeypatch.setattr("sentinel.clock.now", fake)
+    return fake
 
 
 def load_fixture(name: str) -> dict:

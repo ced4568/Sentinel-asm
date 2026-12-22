@@ -23,10 +23,10 @@ import sqlite3
 from collections.abc import Iterator
 from contextlib import closing
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
-from sentinel import __version__
+from sentinel import __version__, clock
 from sentinel.findings import cve_findings, not_indexed_finding, scan_error_finding
 from sentinel.models import (
     STATE_ERROR,
@@ -221,7 +221,7 @@ class ScopeEntry:
 
 
 def _now() -> str:
-    return datetime.now(UTC).isoformat(timespec="seconds")
+    return clock.now().isoformat(timespec="seconds")
 
 
 def _iso(value: datetime | None) -> str | None:
@@ -823,7 +823,7 @@ def prune(conn: sqlite3.Connection, retention_days: int, now: datetime | None = 
     """Delete scans that started more than `retention_days` ago, always keeping the newest."""
     if retention_days < 1:
         raise StoreError("retention_days must be at least 1")
-    cutoff = (now or datetime.now(UTC)) - timedelta(days=retention_days)
+    cutoff = (now or clock.now()) - timedelta(days=retention_days)
     with transaction(conn):
         cur = conn.execute(
             "DELETE FROM scans WHERE started_at < ? AND id != (SELECT max(id) FROM scans)",
