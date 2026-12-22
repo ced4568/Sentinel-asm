@@ -21,6 +21,7 @@ import json
 import os
 import sqlite3
 from collections.abc import Iterator
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -329,10 +330,24 @@ def _migrate(conn: sqlite3.Connection, path: Path, version: int) -> None:
     if version == SCHEMA_VERSION:
         return
     if version > 0:
-        backup(conn, path.with_name(f"{path.name}.pre-v{SCHEMA_VERSION}.bak"), overwrite=True)
+        dest = path.with_name(f"{path.name}.pre-v{SCHEMA_VERSION}.bak")
+        tmp = path.with_name(f".{dest.name}.tmp")
+        backup(conn, tmp, overwrite=True)
+        with closing(sqlite3.connect(tmp)) as copy:
+            copied = copy.execute("PRAGMA user_version").fetchone()[0]
+        if copied != version:  # another process migrated meanwhile: keep its backup
+            tmp.unlink()
+            version = _check_compatible(conn, path)
+            if version == SCHEMA_VERSION:
+                return
+            raise StoreError(f"{path.name} changed during migration; retry")
+        os.replace(tmp, dest)
     for target in range(version + 1, SCHEMA_VERSION + 1):
         # executescript would commit implicitly, so run statements in an explicit transaction.
         with transaction(conn):
+            current = conn.execute("PRAGMA user_version").fetchone()[0]
+            if current >= target:  # applied by a concurrent process under its write lock
+                continue
             for statement in _split_sql(MIGRATIONS[target - 1]):
                 conn.execute(statement)
             if target == 1:

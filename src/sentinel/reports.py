@@ -95,25 +95,27 @@ def generate_markdown_report(
         for finding in sorted(
             scan_result.findings, key=lambda f: SEVERITY_ORDER.get(f.severity, 9)
         ):
-            lines.append(f"- **[{finding.severity.upper()}]** `{finding.asset}` — {finding.detail}")
+            lines.append(
+                f"- **[{finding.severity.upper()}]** `{finding.asset}` — {_cell(finding.detail)}"
+            )
         lines.append("")
 
     lines.append("## Hosts")
     lines.append("")
     for host in scan_result.hosts:
-        hostnames = ", ".join(host.hostnames) if host.hostnames else "—"
+        hostnames = _cell(", ".join(host.hostnames)) if host.hostnames else "—"
         stale = " **(STALE)**" if is_stale(host.last_update, now, stale_after_days) else ""
         lines.append(f"### {host.ip}")
         lines.append("")
         lines.append(f"- Hostnames: {hostnames}")
-        lines.append(f"- Org: {host.org or '—'}")
+        lines.append(f"- Org: {_cell(host.org or '—')}")
         lines.append(f"- Provider last update: {_fmt(host.last_update)}{stale}")
         lines.append("")
         if host.services:
             lines.append("| Port | Transport | Product | Version | CVEs | Seen |")
             lines.append("|---|---|---|---|---|---|")
             for svc in sorted(host.services, key=lambda s: s.port):
-                cves = ", ".join(svc.cve_ids) if svc.cve_ids else "—"
+                cves = _cell(", ".join(svc.cve_ids)) if svc.cve_ids else "—"
                 lines.append(
                     f"| {svc.port} | {svc.transport} | {_cell(svc.product or '—')} "
                     f"| {_cell(svc.version or '—')} | {cves} | {_fmt(svc.seen_at)} |"

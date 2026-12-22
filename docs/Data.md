@@ -46,15 +46,15 @@ Freshness is kept at two levels: the provider's `last_update` per host and the p
 
 ## Exposure intelligence (v0.4.0)
 
-Evaluated after every saved inventory scan. Only a **fresh observed** lookup (state `observed` and provider data newer than `stale_after_days`) counts as evidence.
+Evaluated after every saved inventory scan. Only a **usable observation** counts as evidence: state `observed`, with a provider last-update time, no older than `stale_after_days` when its scan ran. An observation without a provider timestamp is of unknown age and is treated as UNKNOWN.
 
 - **Policies:** `sentinel policy set <address>|--default --allow 443/tcp --allow 80 --by <name>`. The asset policy wins over the default. No policy means no `unexpected_service` checks. Every change creates a new version; old versions are kept.
-- **Baselines:** `sentinel baseline accept <address> [--scan N] --by <name>` accepts the services observed in a scan. Refused for `no_data` and `error` results.
+- **Baselines:** `sentinel baseline accept <address> [--scan N] --by <name>` accepts the services observed in a scan (default: the latest usable one). Refused for `no_data`, `error`, undated and stale results. Pass `--stale-after-days` (or `SENTINEL_STALE_AFTER_DAYS`) if your `history.stale_after_days` is not 30.
 - **Findings** (`sentinel finding list|ack|events`): `unexpected_service` (outside policy, HIGH), `new_service` (not in the baseline), `removed_service`, `cve` (one per service and CVE, CVSS severity), `cert_expiry` (provider-observed certificate within `ssl_monitor.warn_days_before_expiry`), `cert_change`, and `unknown_state`.
 - **Lifecycle:** `open` → `acknowledged` (by a person) → `resolved` (absent from a fresh observed scan) → `reopened` (seen again). Every change is written to `finding_events` with the actor and reason.
 - **Missing or stale data never resolves a finding**, never produces a diff and never clears exposure. It opens an `unknown_state` finding instead, and the report lists the asset under *UNKNOWN exposure*.
 - **Exceptions:** `sentinel exception add <address> --kind K --key KEY --reason R --days N --by <name>` suppresses exactly one finding. `--days` is required (1–365). When an exception expires or is revoked, the finding reopens at the next scan. `unknown_state` cannot be excepted.
-- **Change detection:** each report compares every asset with its previous observed scan: added, removed, and changed (product, version or certificate) ports.
+- **Change detection:** each report compares every asset with its previous *usable* observation: added, removed, and changed (product, version or certificate) ports.
 - **Certificates:** parsed only from the provider's indexed `ssl.cert` block (SHA-256, expiry, subject CN). Sentinel never performs a TLS handshake.
 
 ## Schema (v2)

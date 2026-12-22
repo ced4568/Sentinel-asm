@@ -200,9 +200,14 @@ def _inventory_targets(conn: Any, resolver: Any = None) -> tuple[list[str], list
     is already authorized; anything else becomes a `dns_out_of_scope` finding.
     """
     allow_doc = allow_documentation_addresses()
-    targets = {a.address for a in store.list_assets(conn) if a.enabled}
-    extra: list[Finding] = []
     entries = store.list_scope_entries(conn, enabled_only=True)
+    live_entries = {e.id for e in entries}
+    targets = {
+        a.address
+        for a in store.list_assets(conn)
+        if a.enabled and (a.scope_entry_id is None or a.scope_entry_id in live_entries)
+    }
+    extra: list[Finding] = []
     expanded = [
         (ip, entry)
         for entry in entries

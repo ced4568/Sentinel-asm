@@ -127,8 +127,9 @@ def policy_set(
         raise click.UsageError("give exactly one of ADDRESS or --default")
     asset_id = None if is_default else _asset_id(conn, address or "")
     version = exposure.set_policy(conn, asset_id, list(allowed), created_by=actor)
+    ports = sorted({exposure.parse_port_spec(p) for p in allowed}, key=exposure._port_sort)
     target = "default" if is_default else address
-    click.echo(f"Policy for {target} is now v{version}: {', '.join(allowed) or 'nothing allowed'}.")
+    click.echo(f"Policy for {target} is now v{version}: {', '.join(ports) or 'nothing allowed'}.")
 
 
 @policy.command("show")
@@ -155,17 +156,31 @@ def baseline() -> None:
 
 @baseline.command("accept")
 @click.argument("address")
-@click.option("--scan", "scan_id", type=int, help="Scan to accept (default: latest observed).")
+@click.option("--scan", "scan_id", type=int, help="Scan to accept (default: latest fresh one).")
+@click.option(
+    "--stale-after-days",
+    default=30,
+    show_default=True,
+    type=click.IntRange(min=1),
+    envvar="SENTINEL_STALE_AFTER_DAYS",
+    help="Match history.stale_after_days in config.yaml.",
+)
 @BY
 @DB
 @_run
-def baseline_accept(conn, address: str, scan_id: int | None, actor: str) -> None:  # type: ignore[no-untyped-def]
+def baseline_accept(
+    conn, address: str, scan_id: int | None, stale_after_days: int, actor: str
+) -> None:  # type: ignore[no-untyped-def]
     """Accept the services observed for ADDRESS as its baseline."""
     asset_id = _asset_id(conn, address)
-    scan_id = scan_id or exposure.last_observed_scan(conn, asset_id)
+    scan_id = scan_id or exposure.last_observed_scan(
+        conn, asset_id, stale_after_days=stale_after_days
+    )
     if scan_id is None:
-        raise store.StoreError(f"{address} has never been observed; nothing to accept")
-    services = exposure.accept_baseline(conn, asset_id, scan_id, accepted_by=actor)
+        raise store.StoreError(f"{address} has no fresh observation; nothing to accept")
+    services = exposure.accept_baseline(
+        conn, asset_id, scan_id, accepted_by=actor, stale_after_days=stale_after_days
+    )
     click.echo(
         f"Baseline for {address} from scan #{scan_id}: {', '.join(services) or 'no services'}."
     )

@@ -27,7 +27,8 @@ Exposure intelligence. See [docs/Data.md](docs/Data.md#exposure-intelligence-v04
 - JSON report schema `sentinel.scan-report/3`: adds `exposure` (null for report-only scans) and certificate fields on services.
 - Markdown table cells built from provider text collapse whitespace and escape `|`.
 - `ssl_monitor.warn_days_before_expiry` must be a positive integer.
-- Missing or stale data never resolves a finding or produces a diff; it opens `unknown_state`.
+- Missing, undated or stale data never resolves a finding, becomes a baseline or serves as a diff reference; it opens `unknown_state`.
+- Provider vuln keys that are not CVE IDs are dropped; hostnames, org, CVEs and finding details are escaped in Markdown reports.
 
 ### Not changed
 - SQLite, single tenant. MIT licence. No new dependencies. Passive only: no scanning, no TLS handshakes.
