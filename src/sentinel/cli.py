@@ -132,11 +132,17 @@ def _run_live(
     _configure_logging(Path("config/logging.yaml"))
     deadline = float(cfg.history.scan_deadline_seconds)
     # The client enforces the same budget on its own waits and socket timeouts.
-    client = ShodanClient(cfg.shodan_api_key, deadline_s=deadline)
+    # Defence in depth: the CLI checks scope itself, and also turns on the opt-in
+    # guards so a target that slipped past would still be refused before a request.
+    allow_doc = allow_documentation_addresses()
+    client = ShodanClient(
+        cfg.shodan_api_key, deadline_s=deadline, require_scope=True, allow_documentation=allow_doc
+    )
 
     exposure = None
     if db_path is not None and not targets:
-        result, exposure = _scan_inventory(db_path, cfg, client, deadline, run_scan)
+        scan = functools.partial(run_scan, require_scope=True, allow_documentation=allow_doc)
+        result, exposure = _scan_inventory(db_path, cfg, client, deadline, scan)
     else:
         if db_path is not None:
             click.echo("Warning: --target given; results are report-only and not saved to the DB.")
@@ -146,7 +152,13 @@ def _run_live(
                 "No targets to scan. Pass --target or set 'targets' in config.yaml."
             )
         _require_in_scope(scan_targets, fix="Fix the --target values or config 'targets'.")
-        result = run_scan(scan_targets, client.lookup_host, deadline_s=deadline)
+        result = run_scan(
+            scan_targets,
+            client.lookup_host,
+            deadline_s=deadline,
+            require_scope=True,
+            allow_documentation=allow_doc,
+        )
 
     click.echo(f"Scanned {len(result.hosts)} host(s), {len(result.findings)} finding(s).")
     stale_days = cfg.history.stale_after_days
@@ -286,7 +298,7 @@ def _inventory_targets(
 
 
 def _scan_inventory(
-    db_path: Path, cfg: Any, client: Any, deadline: float, run_scan: Any
+    db_path: Path, cfg: Any, client: Any, deadline: float, guarded_scan: Any
 ) -> tuple[ScanResult, ExposureSummary]:
     """Scan enabled inventory assets, save the result atomically and evaluate exposure."""
     retention_days = cfg.history.retention_days
@@ -306,7 +318,7 @@ def _scan_inventory(
                 _require_in_scope(addresses)
                 scan_id = store.begin_scan(conn, "shodan", clock.now())
                 try:
-                    result: ScanResult = run_scan(
+                    result: ScanResult = guarded_scan(
                         addresses, client.lookup_host, deadline_s=deadline
                     )
                 except BaseException:

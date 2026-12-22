@@ -170,7 +170,7 @@ def test_dns_time_comes_out_of_the_provider_deadline(tmp_path, monkeypatch):
         time.sleep(0.3)
         raise ScopeError(f"{name}: DNS resolution timed out after {timeout_s:g}s")
 
-    def fake_run_scan(targets, lookup, *, deadline_s):
+    def fake_run_scan(targets, lookup, *, deadline_s, **_guard):
         deadlines.append(deadline_s)
         raise SystemExit(0)  # stop here; only the budget is under test
 

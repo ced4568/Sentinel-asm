@@ -37,7 +37,7 @@ from typing import Any
 import requests
 
 from sentinel.models import HostResult, ServiceBanner
-from sentinel.scope import parse_ip
+from sentinel.scope import parse_ip, parse_scope_target
 
 logger = logging.getLogger("sentinel.shodan_client")
 # urllib3 logs full request lines (including the ?key= query) at DEBUG.
@@ -166,7 +166,14 @@ class ShodanClient:
         max_retries: int = MAX_RETRIES,
         min_interval: float = MIN_INTERVAL_S,
         deadline_s: float | None = None,
+        require_scope: bool = False,
+        allow_documentation: bool = False,
     ):
+        """`require_scope=True` (opt-in) makes `lookup_host` refuse any address that is
+        not public and globally routable, and disables `search`, whose results are
+        third-party hosts. It is a class check, not an authorization check: it cannot
+        know which public addresses you may monitor.
+        """
         if not api_key:
             raise ShodanClientError("Shodan API key is empty")
         self._key = api_key
@@ -178,6 +185,8 @@ class ShodanClient:
         self._min_interval = min_interval
         self._last_request: float | None = None
         self._deadline = None if deadline_s is None else clock() + deadline_s
+        self._require_scope = require_scope
+        self._allow_documentation = allow_documentation
 
     def __repr__(self) -> str:  # never show the key
         return f"ShodanClient(base_url={self._base!r})"
@@ -268,7 +277,10 @@ class ShodanClient:
         any other failure. Only bare IPs reach the URL (validated here).
         """
         try:
-            addr = str(parse_ip(ip))
+            if self._require_scope:
+                addr = str(parse_scope_target(ip, allow_documentation=self._allow_documentation))
+            else:
+                addr = str(parse_ip(ip))
         except ValueError as exc:
             raise ShodanClientError(str(exc)) from None
         raw = self._get(f"/shodan/host/{addr}", {})
@@ -288,8 +300,13 @@ class ShodanClient:
     def search(self, query: str, limit: int = 100) -> list[HostResult]:
         """Run a Shodan search query (first page only, at most 100 matches).
 
-        Consumes query credits. Use sparingly.
+        Consumes query credits. Use sparingly. Refused when the client was built
+        with `require_scope=True`.
         """
+        if self._require_scope:
+            raise ShodanClientError(
+                "search is disabled with require_scope: its results are third-party hosts"
+            )
         raw = self._get("/shodan/host/search", {"query": query})
         matches = raw.get("matches") if isinstance(raw, dict) else None
         if not isinstance(matches, list):

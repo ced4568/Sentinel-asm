@@ -15,7 +15,7 @@ client = ShodanClient(api_key="...")
 result = client.lookup_host("203.0.113.10")
 ```
 
-`ShodanClient(api_key, *, deadline_s=None, ...)`: with `deadline_s`, every throttle wait, retry delay and socket timeout is capped by the time left, and a lookup past the budget raises `ShodanClientError("scan deadline exceeded")`. The CLI passes `history.scan_deadline_seconds`.
+`ShodanClient(api_key, *, deadline_s=None, require_scope=False, allow_documentation=False, ...)`: with `deadline_s`, every throttle wait, retry delay and socket timeout is capped by the time left, and a lookup past the budget raises `ShodanClientError("scan deadline exceeded")`. The CLI passes `history.scan_deadline_seconds`.
 
 #### `lookup_host(ip: str) -> HostResult`
 Returns what Shodan has indexed for a single IP: services (port, transport, product, version), Shodan-tagged CVE ids with CVSS scores where available, per-service `seen_at`, the host's `last_update`, and a SHA-256 of each raw banner (the banner itself is not kept). Raises `NotIndexedError` if Shodan has no record and `ShodanClientError` on any other failure.
@@ -25,13 +25,30 @@ Runs a Shodan search query and returns matching hosts, first page only (at most 
 
 **Not a scan path.** No CLI command calls it, and its results are never saved or reported. A search returns whatever third-party hosts match the query, which are outside your inventory and its authorization. Do not feed its results into `run_scan` or the inventory.
 
+### Opt-in scope guard (v0.4.1)
+
+`ShodanClient(..., require_scope=True)` makes `lookup_host` refuse any address that is not public and globally routable (documentation ranges only with `allow_documentation=True`) and disables `search`. `run_scan(..., require_scope=True)` checks every target the same way before the first lookup and raises `ScopeError` if any fails, so nothing is looked up. Both default to `False`, so v0.4.0 callers see no change. The CLI turns both on, in addition to its own checks.
+
+**Opt-in is not universal enforcement.** The guard is off unless the caller turns it on, and it checks the address *class* only. It cannot know which public addresses you are authorized to monitor: only the CLI inventory, with its attestation and scope entries, decides that. A library caller that leaves the guard off, or passes its own `lookup` callable to `run_scan`, gets syntax checks only. Do not expose `ShodanClient`, `run_scan` or `lookup` callables to untrusted callers (a web request, a chat bot, a job queue fed by others).
+
+### Provider entry points
+
+| Entry point | Reached from | Controls |
+|---|---|---|
+| `ShodanClient.lookup_host` | `cli._run_live` (`--target`, config), `cli._scan_inventory` (inventory) | CLI scope check before any lookup, plus `require_scope=True` |
+| `ShodanClient.search` | nothing in Sentinel | refused under `require_scope=True` |
+| `ShodanClient._get` | `lookup_host`, `search` only | private |
+| `run_scan` | the two CLI paths above | `require_scope=True` |
+
+`tests/test_authorization.py` parses the package and fails if any other function reaches these, if a reviewed call site drops the guard, or if `ShodanClient` gains a public method.
+
 ## `sentinel.scope`
 
-`parse_ip(raw)` accepts a single IPv4/IPv6 address. `parse_scope_target(raw)` additionally requires a public, globally routable address. Both raise `ScopeError`. The CLI applies `parse_scope_target` to every live target (inventory, `--target`, config) before any lookup. `run_scan` itself only parses syntax, so library callers must apply scope themselves.
+`parse_ip(raw)` accepts a single IPv4/IPv6 address. `parse_scope_target(raw)` additionally requires a public, globally routable address. Both raise `ScopeError`. The CLI applies `parse_scope_target` to every live target (inventory, `--target`, config) before any lookup. By default `run_scan` itself only parses syntax, so library callers must apply scope themselves or turn on the opt-in guard (above).
 
 ## `sentinel.scan`
 
-### `run_scan(targets, lookup, *, deadline_s=900) -> ScanResult`
+### `run_scan(targets, lookup, *, deadline_s=900, require_scope=False, allow_documentation=False) -> ScanResult`
 Looks up every target with the injected `lookup` callable and records one `AssetStatus` per target (`observed`, `no_data` or `error`).
 
 ## `sentinel.store`
