@@ -24,6 +24,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import logging
+import re
 import socketserver
 import sys
 from collections.abc import Callable, Iterable
@@ -287,7 +288,7 @@ def _live_page(settings: RuntimeSettings, query: str) -> tuple[str, bytes]:
     if not settings.db_path:
         return "200 OK", render_index(None, _LIVE_NO_DB_NOTICE, "notice")
     raw_id = parse_qs(query).get("scan", [None])[0]
-    if raw_id is not None and not raw_id.isdigit():
+    if raw_id is not None and not re.fullmatch(r"[0-9]{1,18}", raw_id):
         return "400 Bad Request", render_index(None, "Invalid scan id.", "notice")
     try:
         conn = store.open_db(settings.db_path, readonly=True)
@@ -298,6 +299,7 @@ def _live_page(settings: RuntimeSettings, query: str) -> tuple[str, bytes]:
         scan_id = int(raw_id) if raw_id is not None else store.latest_scan_id(conn)
         result = store.load_scan(conn, scan_id) if scan_id is not None else None
         scans = store.list_scans(conn, _RECENT_SCANS)
+        has_hosts = any(e.kind == "host" for e in store.list_scope_entries(conn))
         view = (
             exposure.view_scan(conn, scan_id, stale_after_days=settings.stale_after_days)
             if result is not None and scan_id is not None
@@ -310,6 +312,12 @@ def _live_page(settings: RuntimeSettings, query: str) -> tuple[str, bytes]:
     extra = _scans_html(scans, scan_id or 0)
     if view is not None:
         extra = (
+            '<p class="notice">Hostname (DNS) results, <code>dns_error</code> and '
+            "<code>dns_out_of_scope</code>, are in each scan's report only; this page does "
+            "not show them.</p>"
+            if has_hosts
+            else ""
+        ) + (
             _exposure_findings_html(view.findings)
             + _unknown_html(view.unknown)
             + _changes_html(view.changes)
