@@ -60,3 +60,16 @@ def _isolated_env(monkeypatch):
     """No test may inherit a real key, database or mode from the developer's shell."""
     for var in ("SHODAN_API_KEY", "SENTINEL_DB", "SENTINEL_MODE", "SENTINEL_ALLOW_DOC_ADDRESSES"):
         monkeypatch.delenv(var, raising=False)
+
+
+@pytest.fixture
+def fast_provider(monkeypatch):
+    """CLI scans in these tests skip the real 1 req/s throttle (the provider is mocked)."""
+    from sentinel import shodan_client
+
+    class Fast(shodan_client.ShodanClient):
+        def __init__(self, *args, **kwargs):
+            kwargs.setdefault("min_interval", 0)
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(shodan_client, "ShodanClient", Fast)

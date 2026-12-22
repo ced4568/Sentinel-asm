@@ -88,10 +88,37 @@ def scope_list(conn) -> None:  # type: ignore[no-untyped-def]
     if not entries:
         click.echo("No scope entries.")
     for e in entries:
+        state = "enabled " if e.enabled else "DISABLED"
+        derived = f" · {store.derived_asset_count(conn, e.id)} asset(s)" if e.kind == "cidr" else ""
         click.echo(
-            f"#{e.id:<4} {e.kind:<5} {e.value:<43} authorized by {e.authorized_by} "
-            f"at {e.authorized_at}"
+            f"#{e.id:<4} {e.kind:<5} {e.value:<43} {state} authorized by {e.authorized_by} "
+            f"at {e.authorized_at}{derived}"
         )
+
+
+@scope.command("disable")
+@click.argument("entry_id", type=int)
+@DB
+@_run
+def scope_disable(conn, entry_id: int) -> None:  # type: ignore[no-untyped-def]
+    """Pause a scope entry: no resolution, no lookups for it. History is kept."""
+    entry = store.set_scope_entry_enabled(conn, entry_id, False)
+    click.echo(f"Disabled scope entry #{entry.id} {entry.kind} {entry.value}.")
+
+
+@scope.command("enable")
+@click.argument("entry_id", type=int)
+@DB
+@_run
+def scope_enable(conn, entry_id: int) -> None:  # type: ignore[no-untyped-def]
+    """Resume a scope entry. Assets you removed or disabled individually stay that way."""
+    entry = store.get_scope_entry(conn, entry_id)
+    if entry.kind == "cidr":  # re-validate: the rules or the documentation opt-in may differ now
+        expand_cidr(entry.value, allow_documentation=allow_documentation_addresses())
+    else:
+        parse_hostname(entry.value)
+    entry = store.set_scope_entry_enabled(conn, entry_id, True)
+    click.echo(f"Enabled scope entry #{entry.id} {entry.kind} {entry.value}.")
 
 
 @scope.command("remove")

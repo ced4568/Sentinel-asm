@@ -590,6 +590,34 @@ def list_scope_entries(conn: sqlite3.Connection, *, enabled_only: bool = False) 
     return [_entry(r) for r in conn.execute(sql + " ORDER BY kind, value")]
 
 
+def get_scope_entry(conn: sqlite3.Connection, entry_id: int) -> ScopeEntry:
+    row = conn.execute("SELECT * FROM scope_entries WHERE id = ?", (entry_id,)).fetchone()
+    if row is None:
+        raise StoreError(f"scope entry #{entry_id} not found")
+    return _entry(row)
+
+
+def set_scope_entry_enabled(conn: sqlite3.Connection, entry_id: int, enabled: bool) -> ScopeEntry:
+    """Pause or resume a scope entry. Its derived assets and their history are untouched.
+
+    While disabled, its hostname is not resolved and its derived assets are not looked
+    up. Re-enabling never restores assets a person removed or disabled individually.
+    """
+    get_scope_entry(conn, entry_id)
+    with transaction(conn):
+        conn.execute("UPDATE scope_entries SET enabled = ? WHERE id = ?", (int(enabled), entry_id))
+    return get_scope_entry(conn, entry_id)
+
+
+def derived_asset_count(conn: sqlite3.Connection, entry_id: int) -> int:
+    """Live (not removed) assets created by a scope entry."""
+    row = conn.execute(
+        "SELECT count(*) FROM assets WHERE scope_entry_id = ? AND deleted_at IS NULL",
+        (entry_id,),
+    ).fetchone()
+    return int(row[0])
+
+
 def remove_scope_entry(conn: sqlite3.Connection, entry_id: int) -> int:
     """Delete a scope entry and soft-delete the assets it created. Returns that count."""
     if conn.execute("SELECT 1 FROM scope_entries WHERE id = ?", (entry_id,)).fetchone() is None:
