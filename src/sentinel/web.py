@@ -33,7 +33,7 @@ from typing import Any
 from urllib.parse import parse_qs
 from wsgiref.simple_server import WSGIRequestHandler, WSGIServer, make_server
 
-from sentinel import __version__, clock, store
+from sentinel import __version__, clock, exposure, store
 from sentinel.config import ConfigError
 from sentinel.demo import DEMO_BANNER, DemoDataError, load_demo_scan
 from sentinel.findings import is_stale, state_label
@@ -146,6 +146,69 @@ def _statuses_html(result: ScanResult, now: datetime, stale_after_days: int) -> 
     )
 
 
+def _scan_ref(scan_id: object) -> str:
+    return f"#{scan_id}" if isinstance(scan_id, int) else "—"
+
+
+def _exposure_findings_html(findings: list[dict]) -> str:
+    if not findings:
+        return "<h2>Active exposure findings</h2><p>No active findings.</p>"
+    rows = "".join(
+        f'<tr><td class="{escape(str(f["severity"]))}">{escape(str(f["severity"]).upper())}</td>'
+        f"<td>{escape(str(f['state']))}</td><td><code>{escape(str(f['address']))}</code></td>"
+        f"<td>{escape(str(f['kind']))}</td><td><code>{escape(str(f['key']))}</code></td>"
+        f"<td>{escape(str(f['detail']))}</td><td>{_scan_ref(f['last_seen_scan'])}</td></tr>"
+        for f in sorted(findings, key=lambda f: SEVERITY_ORDER.get(str(f["severity"]), 9))
+    )
+    return (
+        "<h2>Active exposure findings</h2><table><thead><tr><th>Severity</th><th>State</th>"
+        "<th>Asset</th><th>Kind</th><th>Key</th><th>Detail</th><th>Last seen in scan</th>"
+        "</tr></thead>"
+        f"<tbody>{rows}</tbody></table>"
+    )
+
+
+def _unknown_html(unknown: dict[str, str]) -> str:
+    if not unknown:
+        return ""
+    rows = "".join(
+        f"<tr><td><code>{escape(a)}</code></td><td>{escape(r)}</td></tr>"
+        for a, r in sorted(unknown.items())
+    )
+    return (
+        "<h2>Unknown exposure</h2><p>No usable data for these assets. UNKNOWN is not "
+        "no exposure: nothing was compared or resolved for them.</p>"
+        f"<table><thead><tr><th>Asset</th><th>Why</th></tr></thead><tbody>{rows}</tbody></table>"
+    )
+
+
+def _changes_html(changes: dict) -> str:
+    rows = []
+    for address, diff in sorted(changes.items()):
+        if diff is None:
+            text = "no comparison (no earlier usable scan, or no usable data now)"
+        elif diff.empty:
+            text = f"no change since scan #{int(diff.previous_scan)}"
+        else:
+            parts = [
+                f"{label} {', '.join(specs)}"
+                for label, specs in (
+                    ("added", diff.added),
+                    ("removed", diff.removed),
+                    ("changed", diff.changed),
+                )
+                if specs
+            ]
+            text = f"since scan #{int(diff.previous_scan)}: " + "; ".join(parts)
+        rows.append(f"<tr><td><code>{escape(address)}</code></td><td>{escape(text)}</td></tr>")
+    if not rows:
+        return ""
+    return (
+        "<h2>Exposure changes</h2><table><thead><tr><th>Asset</th><th>Change</th></tr>"
+        f"</thead><tbody>{''.join(rows)}</tbody></table>"
+    )
+
+
 def _scans_html(scans: list, current: int) -> str:
     if not scans:
         return ""
@@ -235,11 +298,23 @@ def _live_page(settings: RuntimeSettings, query: str) -> tuple[str, bytes]:
         scan_id = int(raw_id) if raw_id is not None else store.latest_scan_id(conn)
         result = store.load_scan(conn, scan_id) if scan_id is not None else None
         scans = store.list_scans(conn, _RECENT_SCANS)
+        view = (
+            exposure.view_scan(conn, scan_id, stale_after_days=settings.stale_after_days)
+            if result is not None and scan_id is not None
+            else None
+        )
     finally:
         conn.close()
     if raw_id is not None and result is None:
         return "404 Not Found", render_index(None, "No such scan.", "notice")
     extra = _scans_html(scans, scan_id or 0)
+    if view is not None:
+        extra = (
+            _exposure_findings_html(view.findings)
+            + _unknown_html(view.unknown)
+            + _changes_html(view.changes)
+            + extra
+        )
     if result is None:
         return "200 OK", render_index(
             None, _LIVE_NOTICE + " No completed scans yet.", "notice", extra_html=extra
