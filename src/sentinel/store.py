@@ -17,16 +17,17 @@ See docs/Data.md for the schema, retention and backup procedures.
 from __future__ import annotations
 
 import contextlib
+import ipaddress
 import json
 import os
 import sqlite3
 from collections.abc import Iterator
 from contextlib import closing
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
-from sentinel import __version__
+from sentinel import __version__, clock
 from sentinel.findings import cve_findings, not_indexed_finding, scan_error_finding
 from sentinel.models import (
     STATE_ERROR,
@@ -221,7 +222,7 @@ class ScopeEntry:
 
 
 def _now() -> str:
-    return datetime.now(UTC).isoformat(timespec="seconds")
+    return clock.now().isoformat(timespec="seconds")
 
 
 def _iso(value: datetime | None) -> str | None:
@@ -590,19 +591,72 @@ def list_scope_entries(conn: sqlite3.Connection, *, enabled_only: bool = False) 
     return [_entry(r) for r in conn.execute(sql + " ORDER BY kind, value")]
 
 
-def remove_scope_entry(conn: sqlite3.Connection, entry_id: int) -> int:
-    """Delete a scope entry and soft-delete the assets it created. Returns that count."""
-    if conn.execute("SELECT 1 FROM scope_entries WHERE id = ?", (entry_id,)).fetchone() is None:
+def get_scope_entry(conn: sqlite3.Connection, entry_id: int) -> ScopeEntry:
+    row = conn.execute("SELECT * FROM scope_entries WHERE id = ?", (entry_id,)).fetchone()
+    if row is None:
         raise StoreError(f"scope entry #{entry_id} not found")
-    now = _now()
+    return _entry(row)
+
+
+def set_scope_entry_enabled(conn: sqlite3.Connection, entry_id: int, enabled: bool) -> ScopeEntry:
+    """Pause or resume a scope entry. Its derived assets and their history are untouched.
+
+    While disabled, its hostname is not resolved and its derived assets are not looked
+    up. Re-enabling never restores assets a person removed or disabled individually.
+    """
+    get_scope_entry(conn, entry_id)
     with transaction(conn):
-        cur = conn.execute(
-            "UPDATE assets SET deleted_at = ?, enabled = 0, updated_at = ?"
-            " WHERE scope_entry_id = ? AND deleted_at IS NULL",
-            (now, now, entry_id),
-        )
+        conn.execute("UPDATE scope_entries SET enabled = ? WHERE id = ?", (int(enabled), entry_id))
+    return get_scope_entry(conn, entry_id)
+
+
+def derived_asset_count(conn: sqlite3.Connection, entry_id: int) -> int:
+    """Live (not removed) assets created by a scope entry."""
+    row = conn.execute(
+        "SELECT count(*) FROM assets WHERE scope_entry_id = ? AND deleted_at IS NULL",
+        (entry_id,),
+    ).fetchone()
+    return int(row[0])
+
+
+def remove_scope_entry(conn: sqlite3.Connection, entry_id: int) -> int:
+    """Delete a scope entry and soft-delete the assets it created. Returns that count.
+
+    An asset another CIDR entry also covers is handed to that entry instead, so
+    removing one of two overlapping blocks does not silently end coverage.
+    """
+    get_scope_entry(conn, entry_id)
+    others = [
+        (e.id, ipaddress.ip_network(e.value))
+        for e in list_scope_entries(conn)
+        if e.kind == "cidr" and e.id != entry_id
+    ]
+    now = _now()
+    removed = 0
+    with transaction(conn):
+        rows = conn.execute(
+            "SELECT id, address FROM assets WHERE scope_entry_id = ? AND deleted_at IS NULL",
+            (entry_id,),
+        ).fetchall()
+        for row in rows:
+            ip = ipaddress.ip_address(row["address"])
+            heir = next(
+                (oid for oid, net in others if ip.version == net.version and ip in net), None
+            )
+            if heir is not None:
+                conn.execute(
+                    "UPDATE assets SET scope_entry_id = ?, scope_note = ?, updated_at = ?"
+                    " WHERE id = ?",
+                    (heir, f"via scope entry #{heir}", now, row["id"]),
+                )
+                continue
+            conn.execute(
+                "UPDATE assets SET deleted_at = ?, enabled = 0, updated_at = ? WHERE id = ?",
+                (now, now, row["id"]),
+            )
+            removed += 1
         conn.execute("DELETE FROM scope_entries WHERE id = ?", (entry_id,))
-    return cur.rowcount
+    return removed
 
 
 def ensure_derived_asset(
@@ -823,7 +877,7 @@ def prune(conn: sqlite3.Connection, retention_days: int, now: datetime | None = 
     """Delete scans that started more than `retention_days` ago, always keeping the newest."""
     if retention_days < 1:
         raise StoreError("retention_days must be at least 1")
-    cutoff = (now or datetime.now(UTC)) - timedelta(days=retention_days)
+    cutoff = (now or clock.now()) - timedelta(days=retention_days)
     with transaction(conn):
         cur = conn.execute(
             "DELETE FROM scans WHERE started_at < ? AND id != (SELECT max(id) FROM scans)",

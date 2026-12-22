@@ -39,6 +39,7 @@ class HistoryConfig:
     retention_days: int = 365
     stale_after_days: int = 30
     scan_deadline_seconds: int = 900
+    dns_timeout_seconds: int = 5
 
 
 @dataclass
@@ -104,6 +105,7 @@ def load_config(path: Path, env_path: Path | None = None) -> Config:
         retention_days=_positive_int(history_raw, "retention_days", 365),
         stale_after_days=_positive_int(history_raw, "stale_after_days", 30),
         scan_deadline_seconds=_positive_int(history_raw, "scan_deadline_seconds", 900),
+        dns_timeout_seconds=_positive_int(history_raw, "dns_timeout_seconds", 5),
     )
 
     return Config(

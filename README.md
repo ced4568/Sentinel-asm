@@ -14,7 +14,7 @@ Sentinel is **passive**: it only reads Shodan's existing index. It never port-sc
 - **Bounded scope** (v0.4.0): authorized CIDR blocks of at most 256 addresses and hostnames that can never widen scope; at most 256 lookups per scan
 - Markdown and JSON reports (owner-only files; raw banners never exported)
 - Demo mode with bundled synthetic data (no API key, no network, no database)
-- `sentinel-web`: `GET /healthz`, a demo report page, and a **read-only, loopback-only live history viewer**
+- `sentinel-web`: `GET /healthz`, a demo report page, and a **read-only, loopback-only live history viewer** with active exposure findings, UNKNOWN exposure and exposure changes (v0.4.1; no acknowledge or exception actions)
 
 ## Planned (not implemented)
 
