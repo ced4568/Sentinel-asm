@@ -25,6 +25,8 @@ from sentinel.store import StoreError, _dt, _iso, _now, attestation, transaction
 
 MAX_EXCEPTION_DAYS = 365
 DEFAULT_CERT_WARN_DAYS = 21
+# Provider timestamps later than this past "now" are not evidence of freshness.
+FUTURE_SKEW = timedelta(days=1)
 ACTIVE_STATES = ("open", "acknowledged", "reopened", "suppressed")
 FINDING_KINDS = (
     "unexpected_service",
@@ -137,7 +139,8 @@ def unusable_reason(
 ) -> str | None:
     """Why a lookup is not evidence at time `at`, or None if it is a usable observation.
 
-    Usable means OBSERVED, with a provider timestamp, no older than `stale_after_days`.
+    Usable means OBSERVED, with a provider timestamp, no older than `stale_after_days`
+    and not more than FUTURE_SKEW in the future.
     A missing timestamp is unknown age, never fresh.
     """
     if state == STATE_NO_DATA:
@@ -147,6 +150,8 @@ def unusable_reason(
     last_update = _dt(provider_last_update)
     if last_update is None:
         return "provider gave no last-update time (age unknown)"
+    if last_update > at + FUTURE_SKEW:
+        return "provider timestamp is in the future (clock skew or bad data; age unknown)"
     if is_stale(last_update, at, stale_after_days):
         return f"provider data older than {stale_after_days} days (STALE)"
     return None

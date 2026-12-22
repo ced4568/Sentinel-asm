@@ -28,45 +28,74 @@ from tests.conftest import CANARY_KEY, load_fixture
 PKG = Path(sentinel.__file__).parent
 PROVIDER_NAMES = {"ShodanClient", "run_scan"}
 PROVIDER_ATTRS = {"lookup_host", "search", "_get"}
+PROVIDER_MODULES = {"shodan_client", "scan"}
 # (module, enclosing function) -> provider names it may touch. Reviewed for v0.4.1.
 ALLOWED = {
-    ("cli", "_run_live"): {"ShodanClient", "run_scan", "lookup_host"},
+    ("cli", "_run_live"): {
+        "ShodanClient",
+        "run_scan",
+        "lookup_host",
+        "import:scan",
+        "import:shodan_client",
+    },
     ("cli", "_scan_inventory"): {"lookup_host"},
 }
-# The provider and scan modules define the entry points; they are checked separately.
-DEFINING = {"shodan_client", "scan"}
 
 
-def _provider_uses() -> dict[tuple[str, str], set[str]]:
+class _Inventory(ast.NodeVisitor):
+    """Every reach toward the provider, keyed by innermost function ('<module>' outside)."""
+
+    def __init__(self, module: str, uses: dict) -> None:
+        self.module, self.uses, self.stack = module, uses, []
+
+    def _hit(self, what: str) -> None:
+        where = self.stack[-1] if self.stack else "<module>"
+        self.uses.setdefault((self.module, where), set()).add(what)
+
+    def visit_FunctionDef(self, node):  # noqa: N802
+        self.stack.append(node.name)
+        self.generic_visit(node)
+        self.stack.pop()
+
+    visit_AsyncFunctionDef = visit_FunctionDef  # noqa: N815
+
+    def visit_Name(self, node):  # noqa: N802
+        if node.id in PROVIDER_NAMES:
+            self._hit(node.id)
+
+    def visit_Attribute(self, node):  # noqa: N802
+        if node.attr in PROVIDER_NAMES | PROVIDER_ATTRS:
+            self._hit(node.attr)
+        self.generic_visit(node)
+
+    def visit_Import(self, node):  # noqa: N802
+        for alias in node.names:
+            if alias.name.split(".")[-1] in PROVIDER_MODULES:
+                self._hit(f"import:{alias.name.split('.')[-1]}")
+
+    def visit_ImportFrom(self, node):  # noqa: N802
+        base = (node.module or "").split(".")[-1]
+        if base in PROVIDER_MODULES:
+            self._hit(f"import:{base}")
+        for alias in node.names:
+            if alias.name in PROVIDER_MODULES:
+                self._hit(f"import:{alias.name}")
+
+    def visit_Call(self, node):  # noqa: N802
+        is_getattr = isinstance(node.func, ast.Name) and node.func.id == "getattr"
+        if is_getattr and not (len(node.args) > 1 and isinstance(node.args[1], ast.Constant)):
+            self._hit("dynamic-getattr")
+        elif is_getattr and str(node.args[1].value) in PROVIDER_NAMES | PROVIDER_ATTRS:
+            self._hit(str(node.args[1].value))
+        self.generic_visit(node)
+
+
+def _provider_uses(pkg: Path = PKG) -> dict[tuple[str, str], set[str]]:
     uses: dict[tuple[str, str], set[str]] = {}
-    for path in sorted(PKG.glob("*.py")):
-        module = path.stem
-        if module in DEFINING:
+    for path in sorted(pkg.glob("*.py")):
+        if path.stem in PROVIDER_MODULES:  # the defining modules
             continue
-        tree = ast.parse(path.read_text(), filename=str(path))
-        for func in ast.walk(tree):
-            if not isinstance(func, ast.FunctionDef | ast.AsyncFunctionDef):
-                continue
-            for node in ast.walk(func):
-                name = None
-                if isinstance(node, ast.Name) and node.id in PROVIDER_NAMES:
-                    name = node.id
-                elif isinstance(node, ast.Attribute) and node.attr in PROVIDER_ATTRS:
-                    name = node.attr
-                elif isinstance(node, ast.alias) and node.name in PROVIDER_NAMES:
-                    name = node.name
-                if name:
-                    uses.setdefault((module, func.name), set()).add(name)
-        # Module-level use (outside any function) is never allowed.
-        for node in tree.body:
-            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
-                continue
-            for sub in ast.walk(node):
-                if (isinstance(sub, ast.Name) and sub.id in PROVIDER_NAMES) or (
-                    isinstance(sub, ast.alias) and sub.name in PROVIDER_NAMES
-                ):
-                    used = sub.id if isinstance(sub, ast.Name) else sub.name
-                    uses.setdefault((module, "<module>"), set()).add(used)
+        _Inventory(path.stem, uses).visit(ast.parse(path.read_text(), filename=str(path)))
     return uses
 
 
@@ -78,6 +107,23 @@ def test_provider_entry_points_are_only_reached_from_reviewed_cli_paths():
         "and add the call site to ALLOWED in this test after review"
     )
     assert set(uses) == set(ALLOWED), "a reviewed call site disappeared; update ALLOWED"
+
+
+@pytest.mark.parametrize(
+    "snippet",
+    [
+        "from sentinel import shodan_client as sc\ndef f(k):\n    return sc.ShodanClient(k)\n",
+        "from sentinel import scan as sn\ndef f(t, l):\n    return sn.run_scan(t, l)\n",
+        "import sentinel.shodan_client\n",
+        "def f(c, ip):\n    return getattr(c, 'lookup' + '_host')(ip)\n",
+        "def f(c, ip):\n    return getattr(c, 'lookup_host')(ip)\n",
+        "class K:\n    go = staticmethod(lambda c: c.lookup_host('192.0.2.1'))\n",
+        "f = lambda c: c.search('x')\n",
+    ],
+)
+def test_inventory_catches_indirect_provider_access(tmp_path, snippet):
+    (tmp_path / "evil.py").write_text(snippet)
+    assert _provider_uses(tmp_path), f"not detected: {snippet!r}"
 
 
 def test_reviewed_call_sites_turn_on_the_scope_guard():

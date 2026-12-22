@@ -44,8 +44,23 @@ The schema is identical, so rollback is a reinstall:
 
 Disabled scope entries stay disabled after rollback. 0.4.0 honours `scope_entries.enabled` at scan time but has no command to re-enable them. Re-enable them before rolling back, or with `sqlite3 <db> "UPDATE scope_entries SET enabled = 1 WHERE id = <id>"`. DNS reverts to the unbounded system resolver.
 
+## Independent security review
+
+The review covered the full `v0.4.0..HEAD` diff and was review-only. It found no CRITICAL or HIGH issues. Every MEDIUM and LOW finding has a regression test in `tests/test_review_fixes.py` or `tests/test_authorization.py`:
+
+| Finding | Resolution |
+|---|---|
+| M1 The AST provider allowlist could be bypassed through module aliases, string-built `getattr`, class bodies and module-level lambdas | **Fixed.** The inventory now covers imports of the provider modules, attribute access, any non-constant `getattr`, class bodies and module scope. Each bypass has a regression test. |
+| M2 DNS findings (`dns_error`, `dns_out_of_scope`) appear only in the scan's report, not in the database or the viewer. This predates 0.4.1. | **Mitigated; persistence deferred to v0.5.** Storing them needs a schema change, which a patch release does not allow. The viewer now states that hostname results are report-only. |
+| L1 Provider timestamps in the future counted as fresh | **Fixed.** A timestamp more than one day ahead is UNKNOWN. |
+| L2 Scope commands could run during a scan | **Fixed.** `scope add/remove/enable/disable` take the scan lock and refuse while a scan runs. |
+| L3 Removing one of two overlapping blocks silently ended coverage under the other. This predates 0.4.1. | **Fixed.** Shared addresses move to the remaining block. |
+| L4 `?scan=²` or very large ids returned a 500. This predates 0.4.1. | **Fixed.** Ids must be 1–18 ASCII digits; anything else returns 400. |
+| Info: the raw hostname value was resolved | **Fixed.** The normalized hostname is resolved. |
+
 ## Known limitations
 
+- `dns_error` and `dns_out_of_scope` appear only in each scan's report, not in the database, the CLI finding list or the viewer. Persisting them is planned for v0.5.
 - Hostname checks depend on the local resolver. A poisoned resolver can hide a record change, though it cannot add targets.
 - The DNS child costs one short-lived interpreter per hostname (tens of milliseconds), and the bound applies per hostname within the scan budget.
 - `require_scope` is opt-in and checks the address class only. It is **not** universal enforcement and cannot know which public addresses are authorized. Do not expose `run_scan`, `ShodanClient` or `lookup` callables to untrusted callers.

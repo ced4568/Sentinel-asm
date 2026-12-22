@@ -23,6 +23,10 @@ Hardening patch. No schema change and no new dependencies. See [docs/Release-v0.
 - The scan summary counted only not-indexed and failed lookups as UNKNOWN. Stale and undated observations now count too.
 - Hand-edited invalid hostname or CIDR scope rows now stop the scan before any resolution, request or write.
 - DNS timeouts, an exhausted scan budget and malformed resolver answers are `dns_error` findings, never empty results.
+- Provider timestamps more than one day in the future are UNKNOWN, not fresh.
+- `scope add/remove/enable/disable` take the scan lock and refuse while a scan runs.
+- `scope remove` on one of two overlapping blocks hands the shared addresses to the other.
+- The live viewer answers 400, not 500, for non-ASCII or oversized `?scan=` ids.
 
 
 ## [0.4.0] - 2026-12-22

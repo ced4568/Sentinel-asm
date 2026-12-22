@@ -276,7 +276,8 @@ def _inventory_targets(
             continue
         try:
             resolved = resolve_hostname(
-                entry.value, resolver or functools.partial(system_resolver, timeout_s=timeout)
+                parse_hostname(entry.value),
+                resolver or functools.partial(system_resolver, timeout_s=timeout),
             )
         except ScopeError as exc:
             extra.append(Finding("dns_error", entry.value, str(exc), "warning"))

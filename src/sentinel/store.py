@@ -17,6 +17,7 @@ See docs/Data.md for the schema, retention and backup procedures.
 from __future__ import annotations
 
 import contextlib
+import ipaddress
 import json
 import os
 import sqlite3
@@ -619,18 +620,43 @@ def derived_asset_count(conn: sqlite3.Connection, entry_id: int) -> int:
 
 
 def remove_scope_entry(conn: sqlite3.Connection, entry_id: int) -> int:
-    """Delete a scope entry and soft-delete the assets it created. Returns that count."""
-    if conn.execute("SELECT 1 FROM scope_entries WHERE id = ?", (entry_id,)).fetchone() is None:
-        raise StoreError(f"scope entry #{entry_id} not found")
+    """Delete a scope entry and soft-delete the assets it created. Returns that count.
+
+    An asset another CIDR entry also covers is handed to that entry instead, so
+    removing one of two overlapping blocks does not silently end coverage.
+    """
+    get_scope_entry(conn, entry_id)
+    others = [
+        (e.id, ipaddress.ip_network(e.value))
+        for e in list_scope_entries(conn)
+        if e.kind == "cidr" and e.id != entry_id
+    ]
     now = _now()
+    removed = 0
     with transaction(conn):
-        cur = conn.execute(
-            "UPDATE assets SET deleted_at = ?, enabled = 0, updated_at = ?"
-            " WHERE scope_entry_id = ? AND deleted_at IS NULL",
-            (now, now, entry_id),
-        )
+        rows = conn.execute(
+            "SELECT id, address FROM assets WHERE scope_entry_id = ? AND deleted_at IS NULL",
+            (entry_id,),
+        ).fetchall()
+        for row in rows:
+            ip = ipaddress.ip_address(row["address"])
+            heir = next(
+                (oid for oid, net in others if ip.version == net.version and ip in net), None
+            )
+            if heir is not None:
+                conn.execute(
+                    "UPDATE assets SET scope_entry_id = ?, scope_note = ?, updated_at = ?"
+                    " WHERE id = ?",
+                    (heir, f"via scope entry #{heir}", now, row["id"]),
+                )
+                continue
+            conn.execute(
+                "UPDATE assets SET deleted_at = ?, enabled = 0, updated_at = ? WHERE id = ?",
+                (now, now, row["id"]),
+            )
+            removed += 1
         conn.execute("DELETE FROM scope_entries WHERE id = ?", (entry_id,))
-    return cur.rowcount
+    return removed
 
 
 def ensure_derived_asset(

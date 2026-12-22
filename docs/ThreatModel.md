@@ -60,6 +60,8 @@ Out of scope: a compromised host or root user, the correctness of Shodan's data,
 - **Deadline overshoot.** A lookup in flight can overrun the scan budget by at most one socket read, which is itself capped by the budget left. Hostname resolution is bounded separately (T23).
 - **Attestation is self-declared.** `--authorized-by` records a claim for audit. It does not prove ownership.
 - **Hostname attestation covers the name, not its future records.** A hostname can only point scans at already authorized addresses, but `dns_out_of_scope` relies on the resolver Sentinel runs on; a poisoned local resolver can hide a move.
+- **DNS findings are report-only.** `dns_error` and `dns_out_of_scope` are written to each scan's report but not stored, so the viewer and `finding list` cannot show them (the viewer says so). Persisting them is planned for v0.5.
+- **Future provider timestamps** more than one day ahead are UNKNOWN. Skew below one day is accepted as fresh.
 - **Certificate data is provider-observed**, possibly days old, and not validated (chain, revocation, hostname match).
 - **Library callers bypass CLI scope checks unless they opt in.** By default `run_scan` and `ShodanClient` validate syntax only; scope enforcement lives in the CLI. `require_scope=True` (v0.4.1) adds an address-class check, but it is opt-in and cannot know which public addresses are authorized. Do not expose these interfaces to untrusted callers.
 - **Shodan's terms** on storing and retaining results apply to the operator. Review them for your plan.
