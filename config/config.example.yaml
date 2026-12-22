@@ -20,7 +20,8 @@ netbox:
 history:
   retention_days: 365        # scans older than this are pruned after each saved scan
   stale_after_days: 30       # provider data older than this is flagged STALE
-  scan_deadline_seconds: 900 # overall limit for one scan run
+  scan_deadline_seconds: 900 # overall limit for one scan run (DNS + provider)
+  dns_timeout_seconds: 5 # per-hostname limit; the resolver process is killed at the limit
 
 # Report output
 reports:

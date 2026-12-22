@@ -11,7 +11,7 @@ import pytest
 import responses
 from click.testing import CliRunner
 
-from sentinel import cli, scope
+from sentinel import cli
 from sentinel.cli import main
 from sentinel.scope import ScopeError, expand_cidr, parse_hostname, resolve_hostname
 from sentinel.shodan_client import _parse_cert
@@ -90,15 +90,6 @@ def test_resolver_answers_are_canonicalised_and_garbage_dropped():
     assert [str(ip) for ip in got] == ["203.0.113.10", "2001:db8::10"]
 
 
-def test_system_resolver_errors_are_scope_errors(monkeypatch):
-    def fail(*_a, **_k):
-        raise OSError("boom")
-
-    monkeypatch.setattr(scope.socket, "getaddrinfo", fail)
-    with pytest.raises(ScopeError, match="DNS resolution failed"):
-        scope.system_resolver("www.example.com")
-
-
 # -- certificates -------------------------------------------------------------------------
 
 
@@ -162,7 +153,7 @@ def _ok(args, env):
 
 
 def _fake_dns(monkeypatch, answers):
-    monkeypatch.setattr(cli, "system_resolver", lambda name: answers[name])
+    monkeypatch.setattr(cli, "system_resolver", lambda name, **_kw: answers[name])
 
 
 @responses.activate

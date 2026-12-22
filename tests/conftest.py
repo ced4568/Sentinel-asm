@@ -49,7 +49,7 @@ def load_fixture(name: str) -> dict:
 def _no_real_dns(monkeypatch):
     """Hostname scope entries must be tested with a fake resolver, never real DNS."""
 
-    def _deny(name):
+    def _deny(name, *_args, **_kwargs):
         raise AssertionError(f"test attempted real DNS resolution of {name!r}")
 
     monkeypatch.setattr("sentinel.cli.system_resolver", _deny)

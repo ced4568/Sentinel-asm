@@ -18,7 +18,8 @@ Both have `.example` templates checked into the repo. Copy them and fill in your
 | `reports.format` | str | `markdown` | `markdown`, `json`, or `both`. Report files are written `0600`. |
 | `history.retention_days` | int | `365` | With a database: scans older than this are pruned after each saved scan (newest always kept). |
 | `history.stale_after_days` | int | `30` | Provider data older than this is flagged STALE in reports. |
-| `history.scan_deadline_seconds` | int | `900` | Overall budget for one scan. It also caps the provider's throttle waits, retry delays and socket timeouts. Targets not reached are recorded as errors. |
+| `history.scan_deadline_seconds` | int | `900` | Overall budget for one scan, hostname resolution included. It also caps the provider's throttle waits, retry delays and socket timeouts. Targets not reached are recorded as errors. |
+| `history.dns_timeout_seconds` | int | `5` | Limit for resolving one hostname scope entry. The lookup runs in a child process that is killed at the limit, so no DNS work outlives it. A name that times out, or is skipped because the scan budget ran out, is reported as `dns_error` and none of its addresses are looked up. |
 | `cve_lookup.enabled` | bool | `true` | *(currently ignored)* CVE IDs come from Shodan's own `vulns` tags. |
 | `cve_lookup.source` | str | `nvd` | *(planned; currently ignored)* |
 | `ssl_monitor.enabled` | bool | `true` | *(planned for v0.4.0; currently ignored)* |
