@@ -515,6 +515,44 @@ def evaluate_scan(
     return summary
 
 
+def view_scan(
+    conn: sqlite3.Connection, scan_id: int, *, stale_after_days: int, now: datetime | None = None
+) -> ExposureSummary:
+    """Read-only exposure view of a saved scan, for the web viewer. Writes nothing.
+
+    `unknown` is judged as of `now` (so an old scan reads as stale today), `changes`
+    compares each usable result with the asset's previous usable scan, and `findings`
+    lists every active finding in the database, not only this scan's assets.
+    """
+    now = now or clock.now()
+    summary = ExposureSummary(findings=list_findings(conn))
+    rows = conn.execute(
+        "SELECT st.*, a.address FROM asset_scan_status st JOIN assets a ON a.id = st.asset_id"
+        " WHERE st.scan_id = ? ORDER BY a.address",
+        (scan_id,),
+    ).fetchall()
+    for row in rows:
+        address = row["address"]
+        reason = unusable_reason(row["state"], row["provider_last_update"], now, stale_after_days)
+        if reason is not None:
+            summary.unknown[address] = reason
+            summary.changes[address] = None
+            continue
+        prev = last_observed_scan(
+            conn, row["asset_id"], stale_after_days=stale_after_days, before=scan_id
+        )
+        summary.changes[address] = (
+            diff_services(
+                _scan_services(conn, prev, row["asset_id"]),
+                _scan_services(conn, scan_id, row["asset_id"]),
+                prev,
+            )
+            if prev
+            else None
+        )
+    return summary
+
+
 # -- finding queries & actions ----------------------------------------------------------
 
 
