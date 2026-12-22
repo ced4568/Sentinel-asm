@@ -28,6 +28,7 @@ import json
 import logging
 import math
 import random
+import re
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -87,10 +88,38 @@ def _cvss_scores(vulns: Any) -> dict[str, float]:
     if not isinstance(vulns, dict):
         return scores
     for cve, info in vulns.items():
+        if not _CVE_ID.match(str(cve)):
+            continue
         score = info.get("cvss") if isinstance(info, dict) else None
         if isinstance(score, int | float) and 0 <= score <= 10:
             scores[str(cve)] = float(score)
     return scores
+
+
+_CERT_TIME = "%Y%m%d%H%M%SZ"
+_SHA256 = re.compile(r"^[0-9a-f]{64}$")
+_CVE_ID = re.compile(r"^CVE-\d{4}-\d{4,7}$")
+
+
+def _parse_cert(item: dict[str, Any]) -> tuple[str | None, datetime | None, str | None]:
+    """(sha256, not_after, subject CN) from the provider's `ssl.cert` block, if well-formed."""
+    ssl = item.get("ssl")
+    cert = ssl.get("cert") if isinstance(ssl, dict) else None
+    if not isinstance(cert, dict):
+        return None, None, None
+    fp = cert.get("fingerprint")
+    sha = fp.get("sha256") if isinstance(fp, dict) else None
+    sha = sha.lower() if isinstance(sha, str) and _SHA256.match(sha.lower()) else None
+    not_after = None
+    if isinstance(cert.get("expires"), str):
+        try:
+            not_after = datetime.strptime(cert["expires"], _CERT_TIME).replace(tzinfo=UTC)
+        except ValueError:
+            not_after = None
+    subject = cert.get("subject")
+    cn = subject.get("CN") if isinstance(subject, dict) else None
+    cn = cn[:253] if isinstance(cn, str) and cn.isprintable() else None
+    return sha, not_after, cn
 
 
 def _parse_service(item: dict[str, Any]) -> ServiceBanner | None:
@@ -103,15 +132,21 @@ def _parse_service(item: dict[str, Any]) -> ServiceBanner | None:
     evidence = None
     if isinstance(raw_banner, str) and raw_banner:
         evidence = hashlib.sha256(raw_banner.encode("utf-8", "replace")).hexdigest()
+    cert_sha256, cert_not_after, cert_subject = _parse_cert(item)
     return ServiceBanner(
         port=port,
         transport=transport,
         product=item.get("product") if isinstance(item.get("product"), str) else None,
         version=item.get("version") if isinstance(item.get("version"), str) else None,
-        cve_ids=sorted(str(c) for c in vulns) if isinstance(vulns, dict) else [],
+        cve_ids=sorted(str(c) for c in vulns if _CVE_ID.match(str(c)))
+        if isinstance(vulns, dict)
+        else [],
         cvss=_cvss_scores(vulns),
         seen_at=_parse_time(item.get("timestamp")),
         evidence_sha256=evidence,
+        cert_sha256=cert_sha256,
+        cert_not_after=cert_not_after,
+        cert_subject=cert_subject,
     )
 
 

@@ -47,7 +47,7 @@ def test_non_public_addresses_are_refused(raw):
 @pytest.mark.parametrize(
     "raw, fragment",
     [
-        ("example.com", "hostnames are not supported"),
+        ("example.com", "scope add host"),
         ("203.0.113.0/24", "CIDR"),
         ("1.2.3.4/../../account", "CIDR"),
         ("1.2.3.4?key=x", "not an IP"),

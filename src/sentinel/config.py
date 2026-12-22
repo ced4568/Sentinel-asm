@@ -54,10 +54,10 @@ class Config:
     history: HistoryConfig = field(default_factory=HistoryConfig)
 
 
-def _positive_int(raw: dict, key: str, default: int) -> int:
+def _positive_int(raw: dict, key: str, default: int, section: str = "history") -> int:
     value = raw.get(key, default)
     if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-        raise ConfigError(f"history.{key} must be a positive integer; got {value!r}")
+        raise ConfigError(f"{section}.{key} must be a positive integer; got {value!r}")
     return value
 
 
@@ -114,6 +114,8 @@ def load_config(path: Path, env_path: Path | None = None) -> Config:
         discord=discord,
         cve_lookup_enabled=(raw.get("cve_lookup", {}) or {}).get("enabled", True),
         ssl_monitor_enabled=(raw.get("ssl_monitor", {}) or {}).get("enabled", True),
-        ssl_warn_days=(raw.get("ssl_monitor", {}) or {}).get("warn_days_before_expiry", 21),
+        ssl_warn_days=_positive_int(
+            raw.get("ssl_monitor", {}) or {}, "warn_days_before_expiry", 21, "ssl_monitor"
+        ),
         history=history,
     )
