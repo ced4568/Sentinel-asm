@@ -1,11 +1,10 @@
-"""Demo mode must never open network connections or touch the Shodan SDK."""
+"""Demo mode must never open network connections or load the provider/HTTP stack."""
 
 import socket
 import subprocess
 import sys
 
 import pytest
-import shodan
 from click.testing import CliRunner
 
 from sentinel.cli import main
@@ -28,7 +27,8 @@ def no_network(monkeypatch):
     monkeypatch.setattr(socket.socket, "connect_ex", _deny)
     monkeypatch.setattr(socket, "create_connection", _deny)
     monkeypatch.setattr(socket, "getaddrinfo", _deny)
-    monkeypatch.setattr(shodan.Shodan, "__init__", _deny)
+    # v0.3.0: the Shodan SDK was replaced by direct HTTP calls; deny the provider instead.
+    monkeypatch.setattr("sentinel.shodan_client.ShodanClient.__init__", _deny)
     monkeypatch.delenv("SHODAN_API_KEY", raising=False)
 
 
@@ -62,8 +62,8 @@ def test_demo_paths_never_import_shodan_sdk():
         "list(app({'REQUEST_METHOD': 'GET', 'PATH_INFO': '/'}, lambda *a: None))\n"
         "r = CliRunner().invoke(main, ['scan', '--demo', '--dry-run'])\n"
         "assert r.exit_code == 0, r.output\n"
-        "loaded = sorted(m for m in sys.modules if m.split('.')[0] == 'shodan'\n"
-        "                or m == 'sentinel.shodan_client')\n"
+        "loaded = sorted(m for m in sys.modules if m.split('.')[0] in ('shodan', 'requests')\n"
+        "                or m in ('sentinel.shodan_client', 'sentinel.scan'))\n"
         "assert not loaded, loaded\n"
     )
 

@@ -16,7 +16,9 @@ trap 'rm -rf "$work"' EXIT
 
 for n in 1 2; do
   git archive HEAD | tar -x -C "$work" --one-top-level="src$n"
-  uv build --wheel --quiet --directory "$work/src$n" --out-dir "$work/out$n"
+  # Build backend and its deps come only from the hash-pinned constraints file.
+  uv build --wheel --quiet --no-cache --directory "$work/src$n" --out-dir "$work/out$n" \
+    --build-constraints "$work/src$n/build-constraints.txt" --require-hashes
 done
 
 a=("$work"/out1/*.whl)
@@ -34,7 +36,12 @@ echo "OK: reproducible (SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH)"
 
 if [[ "${1:-}" == "--test" ]]; then
   uv venv --quiet "$work/venv"
-  uv pip install --quiet --python "$work/venv/bin/python" "dist/$(basename "${a[0]}")" pytest responses
+  # Test tooling from the lockfile (hash-checked), then the wheel itself with no resolution.
+  uv export --quiet --locked --extra dev --no-emit-project --format requirements-txt \
+    > "$work/test-requirements.txt"
+  uv pip install --quiet --python "$work/venv/bin/python" --require-hashes \
+    -r "$work/test-requirements.txt"
+  uv pip install --quiet --python "$work/venv/bin/python" --no-deps "dist/$(basename "${a[0]}")"
   # Run from a copy of the tests only, so `sentinel` is imported from the installed wheel.
   cp -r tests "$work/tests"
   (cd "$work" && "$work/venv/bin/python" -I -m pytest -q -p no:cacheprovider tests)

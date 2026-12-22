@@ -46,3 +46,21 @@ netbox:
     assert cfg.reports.format == "json"
     assert cfg.netbox.enabled is True
     assert cfg.netbox.url == "https://netbox.example.com"
+
+
+def test_history_settings_default_and_validate(tmp_path, monkeypatch):
+    import pytest as _pytest
+
+    from sentinel.config import ConfigError as _ConfigError
+    from sentinel.config import load_config as _load
+
+    monkeypatch.setenv("SHODAN_API_KEY", "fake-key")
+    cfg_path = tmp_path / "c.yaml"
+    cfg_path.write_text("targets: []\n")
+    cfg = _load(cfg_path, env_path=tmp_path / "none.env")
+    assert (cfg.history.retention_days, cfg.history.stale_after_days) == (365, 30)
+    assert "fake-key" not in repr(cfg)
+
+    cfg_path.write_text("history:\n  retention_days: 0\n")
+    with _pytest.raises(_ConfigError, match="retention_days"):
+        _load(cfg_path, env_path=tmp_path / "none.env")

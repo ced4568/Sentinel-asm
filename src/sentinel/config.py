@@ -35,15 +35,30 @@ class DiscordConfig:
 
 
 @dataclass
+class HistoryConfig:
+    retention_days: int = 365
+    stale_after_days: int = 30
+    scan_deadline_seconds: int = 900
+
+
+@dataclass
 class Config:
     targets: list[str]
-    shodan_api_key: str
+    shodan_api_key: str = field(repr=False)  # never printed
     netbox: NetBoxConfig
     reports: ReportsConfig
     discord: DiscordConfig
     cve_lookup_enabled: bool = True
     ssl_monitor_enabled: bool = True
     ssl_warn_days: int = 21
+    history: HistoryConfig = field(default_factory=HistoryConfig)
+
+
+def _positive_int(raw: dict, key: str, default: int) -> int:
+    value = raw.get(key, default)
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ConfigError(f"history.{key} must be a positive integer; got {value!r}")
+    return value
 
 
 def load_config(path: Path, env_path: Path | None = None) -> Config:
@@ -84,6 +99,13 @@ def load_config(path: Path, env_path: Path | None = None) -> Config:
         notify_on=discord_raw.get("notify_on", []),
     )
 
+    history_raw = raw.get("history", {}) or {}
+    history = HistoryConfig(
+        retention_days=_positive_int(history_raw, "retention_days", 365),
+        stale_after_days=_positive_int(history_raw, "stale_after_days", 30),
+        scan_deadline_seconds=_positive_int(history_raw, "scan_deadline_seconds", 900),
+    )
+
     return Config(
         targets=raw.get("targets", []),
         shodan_api_key=shodan_api_key,
@@ -93,4 +115,5 @@ def load_config(path: Path, env_path: Path | None = None) -> Config:
         cve_lookup_enabled=(raw.get("cve_lookup", {}) or {}).get("enabled", True),
         ssl_monitor_enabled=(raw.get("ssl_monitor", {}) or {}).get("enabled", True),
         ssl_warn_days=(raw.get("ssl_monitor", {}) or {}).get("warn_days_before_expiry", 21),
+        history=history,
     )

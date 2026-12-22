@@ -22,7 +22,16 @@ def test_healthz_returns_only_status_and_version(settings):
     assert json.loads(body) == {"status": "ok", "version": __version__}
 
 
-def test_healthz_does_not_leak_config_or_environment(monkeypatch):
+# v0.3.0: live mode now refuses non-loopback binds, so the non-loopback case runs in
+# demo mode and live mode is checked on a distinctive loopback address instead.
+@pytest.mark.parametrize(
+    "settings",
+    [
+        RuntimeSettings(mode="demo", http_host="198.51.100.99", http_port=9999),
+        RuntimeSettings(mode="live", http_host="127.0.0.2", http_port=9999, db_path="/srv/x.db"),
+    ],
+)
+def test_healthz_does_not_leak_config_or_environment(monkeypatch, settings):
     secret_values = {
         "SHODAN_API_KEY": "sk-should-never-appear",
         "NETBOX_TOKEN": "nb-should-never-appear",
@@ -30,12 +39,11 @@ def test_healthz_does_not_leak_config_or_environment(monkeypatch):
     }
     for key, value in secret_values.items():
         monkeypatch.setenv(key, value)
-    settings = RuntimeSettings(mode="live", http_host="198.51.100.99", http_port=9999)
-
-    _, _, body = call_app(create_app(settings), "/healthz")
+    _, _, body = call_app(create_app(settings), "/healthz", host="anything.example")
     text = body.decode().lower()
 
-    for forbidden in [*secret_values.values(), "198.51.100.99", "9999", "live", "demo"]:
+    forbidden_values = [*secret_values.values(), settings.http_host, "9999", "live", "demo", "srv"]
+    for forbidden in forbidden_values:
         assert forbidden.lower() not in text
     for forbidden in ("key", "token", "host", "path", "env", "mode", "/"):
         assert forbidden not in text

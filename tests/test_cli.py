@@ -84,7 +84,9 @@ def test_live_scan_uses_shodan_and_writes_report(monkeypatch, tmp_path):
         ["scan", "--config", "config.yaml"],
         monkeypatch,
         tmp_path,
-        env={"SHODAN_API_KEY": "fake-key"},
+        # v0.3.0: live targets must be public; 203.0.113.10 is a documentation
+        # address, so this test opts in the same way local trials do.
+        env={"SHODAN_API_KEY": "fake-key", "SENTINEL_ALLOW_DOC_ADDRESSES": "1"},
     )
 
     assert result.exit_code == 0, result.output

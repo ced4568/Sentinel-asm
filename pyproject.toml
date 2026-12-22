@@ -1,11 +1,11 @@
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling==1.33.0"]  # hash-pinned with its deps in build-constraints.txt
 build-backend = "hatchling.build"
 
 [project]
 name = "sentinel-asm"
-version = "0.2.0"
-description = "Automated attack surface management platform"
+version = "0.3.0"
+description = "Passive, self-hosted attack surface management using Shodan's index"
 readme = "README.md"
 license = { text = "MIT" }
 authors = [{ name = "Chase Dumphord" }]
@@ -17,7 +17,6 @@ classifiers = [
     "Topic :: Security",
 ]
 dependencies = [
-    "shodan>=1.31",
     "PyYAML>=6.0",
     "python-dotenv>=1.0",
     "requests>=2.31",

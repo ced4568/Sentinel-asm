@@ -1,0 +1,37 @@
+{
+  "_synthetic": "SYNTHETIC fixture in Shodan host-response shape. RFC 5737 address, example.com names, CVE-0000-* placeholders.",
+  "ip_str": "203.0.113.10",
+  "hostnames": ["www.example.com"],
+  "org": "Example Org (synthetic)",
+  "last_update": "2026-12-01T10:00:00.000000",
+  "data": [
+    {
+      "port": 443,
+      "transport": "tcp",
+      "product": "nginx<script>alert(1)</script>",
+      "version": "1.0.0-test",
+      "timestamp": "2026-12-01T09:59:00.000000",
+      "data": "HTTP/1.1 200 OK\r\nX-Secret-Banner: should-never-be-stored\r\n",
+      "vulns": {
+        "CVE-0000-1001": {"cvss": 9.8, "verified": false},
+        "CVE-0000-1002": {"cvss": 5.0, "verified": false}
+      }
+    },
+    {
+      "port": 8080,
+      "transport": "tcp",
+      "product": "demo-proxy",
+      "timestamp": "2026-12-01T09:58:00.000000",
+      "data": "\udcff non-utf8-ish banner",
+      "vulns": {"CVE-0000-1003": {"verified": false}}
+    },
+    {
+      "port": 53,
+      "transport": "udp",
+      "timestamp": "2026-12-01T09:57:00.000000"
+    },
+    {"port": "not-a-port", "transport": "tcp"},
+    {"port": 70000, "transport": "tcp"},
+    "not-an-object"
+  ]
+}
