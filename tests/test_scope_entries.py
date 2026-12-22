@@ -136,12 +136,16 @@ def test_malformed_cert_blocks_yield_nothing(item):
 @pytest.fixture
 def env(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    (tmp_path / "config.yaml").write_text("reports:\n  output_dir: ./out\n  format: both\n")
+    # Fixture data is dated 2026-12-01: a wide freshness window keeps these tests date-proof.
+    (tmp_path / "config.yaml").write_text(
+        "reports:\n  output_dir: ./out\n  format: both\nhistory:\n  stale_after_days: 36500\n"
+    )
     (tmp_path / ".env").write_text("")
     e = {
         "SENTINEL_DB": str(tmp_path / "data" / "sentinel.db"),
         "SENTINEL_ALLOW_DOC_ADDRESSES": "1",
         "SHODAN_API_KEY": CANARY_KEY,
+        "SENTINEL_STALE_AFTER_DAYS": "36500",
     }
     assert run(["db", "init"], e).exit_code == 0
     return e
@@ -337,3 +341,26 @@ def test_dns_failures_and_empty_answers_are_reported_not_scanned(env, monkeypatc
         ("dns_error", "a.example.com"),
         ("dns_error", "b.example.com"),
     ]  # c.example.com resolves inside scope: nothing to report
+
+
+def test_disabled_scope_entry_stops_scanning_its_derived_assets(env, monkeypatch):
+    from contextlib import closing
+
+    from sentinel import store
+
+    monkeypatch.setenv("SENTINEL_ALLOW_DOC_ADDRESSES", "1")
+    _ok(["scope", "add", "cidr", "198.51.100.8/31", "--authorized-by", "Owner A"], env)
+    with closing(store.open_db(env["SENTINEL_DB"])) as conn:
+        assert cli._inventory_targets(conn)[0] == ["198.51.100.8", "198.51.100.9"]
+        conn.execute("UPDATE scope_entries SET enabled = 0")
+        assert cli._inventory_targets(conn)[0] == []
+
+
+def test_non_cve_vuln_keys_are_dropped():
+    from sentinel.shodan_client import _parse_service
+
+    svc = _parse_service(
+        {"port": 443, "vulns": {"CVE-2024-12345": {"cvss": 7.5}, "x\n\n## fake": {"cvss": 9}}}
+    )
+    assert svc is not None
+    assert svc.cve_ids == ["CVE-2024-12345"] and svc.cvss == {"CVE-2024-12345": 7.5}

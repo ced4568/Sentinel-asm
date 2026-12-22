@@ -89,23 +89,33 @@ def current_policy(conn: sqlite3.Connection, asset_id: int) -> tuple[str, set[st
 
 
 def accept_baseline(
-    conn: sqlite3.Connection, asset_id: int, scan_id: int, *, accepted_by: str
+    conn: sqlite3.Connection,
+    asset_id: int,
+    scan_id: int,
+    *,
+    accepted_by: str,
+    stale_after_days: int,
 ) -> list[str]:
     """Accept the services observed in `scan_id` as the asset's baseline.
 
-    Refused unless that scan OBSERVED the asset: an unknown result cannot be a baseline.
+    Refused unless that scan's result was a usable (fresh, timestamped) observation:
+    unknown or stale data cannot become a baseline.
     """
     accepted_by = attestation(accepted_by, "accepted_by")
     row = conn.execute(
-        "SELECT state FROM asset_scan_status WHERE scan_id = ? AND asset_id = ?",
+        "SELECT st.state, st.provider_last_update, s.started_at FROM asset_scan_status st"
+        " JOIN scans s ON s.id = st.scan_id WHERE st.scan_id = ? AND st.asset_id = ?",
         (scan_id, asset_id),
     ).fetchone()
     if row is None:
         raise StoreError(f"scan #{scan_id} has no result for this asset")
-    if row["state"] != STATE_OBSERVED:
+    started = _dt(row["started_at"])
+    assert started is not None
+    reason = unusable_reason(row["state"], row["provider_last_update"], started, stale_after_days)
+    if reason is not None:
         raise StoreError(
-            f"scan #{scan_id} did not observe this asset ({row['state']}); "
-            "an unknown result cannot become a baseline"
+            f"scan #{scan_id} is not a usable observation of this asset ({reason}); "
+            "unknown or stale data cannot become a baseline"
         )
     services = sorted(_scan_services(conn, scan_id, asset_id), key=_port_sort)
     with transaction(conn):
@@ -121,15 +131,52 @@ def get_baseline(conn: sqlite3.Connection, asset_id: int) -> sqlite3.Row | None:
     return conn.execute("SELECT * FROM baselines WHERE asset_id = ?", (asset_id,)).fetchone()
 
 
+def unusable_reason(
+    state: str, provider_last_update: str | None, at: datetime, stale_after_days: int
+) -> str | None:
+    """Why a lookup is not evidence at time `at`, or None if it is a usable observation.
+
+    Usable means OBSERVED, with a provider timestamp, no older than `stale_after_days`.
+    A missing timestamp is unknown age, never fresh.
+    """
+    if state == STATE_NO_DATA:
+        return "not indexed by the provider"
+    if state != STATE_OBSERVED:
+        return "lookup failed"
+    last_update = _dt(provider_last_update)
+    if last_update is None:
+        return "provider gave no last-update time (age unknown)"
+    if is_stale(last_update, at, stale_after_days):
+        return f"provider data older than {stale_after_days} days (STALE)"
+    return None
+
+
 def last_observed_scan(
-    conn: sqlite3.Connection, asset_id: int, before: int | None = None
+    conn: sqlite3.Connection,
+    asset_id: int,
+    *,
+    stale_after_days: int,
+    before: int | None = None,
 ) -> int | None:
-    sql = "SELECT max(scan_id) FROM asset_scan_status WHERE asset_id = ? AND state = 'observed'"
+    """Newest scan whose result for the asset was usable (fresh) when that scan ran."""
+    sql = (
+        "SELECT st.scan_id, st.provider_last_update, s.started_at FROM asset_scan_status st"
+        " JOIN scans s ON s.id = st.scan_id WHERE st.asset_id = ? AND st.state = 'observed'"
+    )
     params: list[object] = [asset_id]
     if before is not None:
-        sql += " AND scan_id < ?"
+        sql += " AND st.scan_id < ?"
         params.append(before)
-    return conn.execute(sql, params).fetchone()[0]
+    # ponytail: linear walk over this asset's history; bounded by retention_days.
+    for row in conn.execute(sql + " ORDER BY st.scan_id DESC", params):
+        started = _dt(row["started_at"])
+        assert started is not None
+        if (
+            unusable_reason(STATE_OBSERVED, row["provider_last_update"], started, stale_after_days)
+            is None
+        ):
+            return int(row["scan_id"])
+    return None
 
 
 # -- exceptions -------------------------------------------------------------------
@@ -255,12 +302,12 @@ def _candidates(
     services: dict[str, dict],
     now: datetime,
     cert_warn_days: int | None,
+    prev_scan: int | None,
 ) -> dict[tuple[str, str], Candidate]:
     out: dict[tuple[str, str], Candidate] = {}
     policy = current_policy(conn, asset_id)
     baseline_row = get_baseline(conn, asset_id)
     baseline = set(json.loads(baseline_row["services"])) if baseline_row else None
-    prev_scan = last_observed_scan(conn, asset_id, before=scan_id)
     prev = _scan_services(conn, prev_scan, asset_id) if prev_scan else {}
 
     for spec, svc in sorted(services.items(), key=lambda kv: _port_sort(kv[0])):
@@ -374,6 +421,17 @@ def _upsert(
         _transition(conn, fid, old, "reopened", "scan", f"seen again in scan #{scan_id}")
 
 
+def _lapse_exceptions(conn: sqlite3.Connection, asset_id: int, excepted: set[tuple]) -> None:
+    """Suppressed findings whose exception expired or was revoked go back to open."""
+    rows = conn.execute(
+        "SELECT id, kind, key FROM findings WHERE asset_id = ? AND state = 'suppressed'",
+        (asset_id,),
+    ).fetchall()
+    for r in rows:
+        if (r["kind"], r["key"]) not in excepted:
+            _transition(conn, r["id"], "suppressed", "open", "scan", "exception expired or revoked")
+
+
 def _resolve_missing(
     conn: sqlite3.Connection, scan_id: int, asset_id: int, keep: set[tuple[str, str]]
 ) -> None:
@@ -419,11 +477,11 @@ def evaluate_scan(
         for row in rows:
             asset_id, address = row["asset_id"], row["address"]
             excepted = _active_exceptions(conn, asset_id, now)
-            fresh = row["state"] == STATE_OBSERVED and not is_stale(
-                _dt(row["provider_last_update"]), now, stale_after_days
+            _lapse_exceptions(conn, asset_id, excepted)  # even when the asset is unknown
+            reason = unusable_reason(
+                row["state"], row["provider_last_update"], now, stale_after_days
             )
-            if not fresh:
-                reason = _unknown_reason(row["state"], stale_after_days)
+            if reason is not None:
                 summary.unknown[address] = reason
                 summary.changes[address] = None
                 _upsert(
@@ -438,28 +496,22 @@ def evaluate_scan(
                     excepted=False,
                     confidence="stale" if row["state"] == STATE_OBSERVED else "provider_reported",
                 )
-                continue  # never resolve or diff across missing/stale data
+                continue  # never resolve or diff across missing, undated or stale data
             services = _scan_services(conn, scan_id, asset_id)
-            prev_scan = last_observed_scan(conn, asset_id, before=scan_id)
+            prev_scan = last_observed_scan(
+                conn, asset_id, stale_after_days=stale_after_days, before=scan_id
+            )
             summary.changes[address] = (
                 diff_services(_scan_services(conn, prev_scan, asset_id), services, prev_scan)
                 if prev_scan
                 else None
             )
-            cands = _candidates(conn, scan_id, asset_id, services, now, cert_warn_days)
+            cands = _candidates(conn, scan_id, asset_id, services, now, cert_warn_days, prev_scan)
             for (kind, key), cand in cands.items():
                 _upsert(conn, scan_id, asset_id, kind, key, cand, (kind, key) in excepted)
             _resolve_missing(conn, scan_id, asset_id, set(cands))
     summary.findings = list_findings(conn, addresses=[r["address"] for r in rows])
     return summary
-
-
-def _unknown_reason(state: str, stale_after_days: int) -> str:
-    if state == STATE_NO_DATA:
-        return "not indexed by the provider"
-    if state == STATE_OBSERVED:
-        return f"provider data older than {stale_after_days} days (STALE)"
-    return "lookup failed"
 
 
 # -- finding queries & actions ----------------------------------------------------------

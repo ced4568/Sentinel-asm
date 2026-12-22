@@ -113,9 +113,13 @@ def test_baseline_refused_from_unknown_results(conn):
     error, _ = _scan(conn, {V4: "error"}, evaluate=False)
     for scan_id in (no_data, error):
         with pytest.raises(store.StoreError, match="cannot become a baseline"):
-            exposure.accept_baseline(conn, _aid(conn), scan_id, accepted_by="Owner A")
+            exposure.accept_baseline(
+                conn, _aid(conn), scan_id, accepted_by="Owner A", stale_after_days=30
+            )
     with pytest.raises(store.StoreError, match="no result"):
-        exposure.accept_baseline(conn, _aid(conn, V6), no_data, accepted_by="Owner A")
+        exposure.accept_baseline(
+            conn, _aid(conn, V6), no_data, accepted_by="Owner A", stale_after_days=30
+        )
 
 
 # -- detection & lifecycle ---------------------------------------------------------------
@@ -123,7 +127,7 @@ def test_baseline_refused_from_unknown_results(conn):
 
 def test_unexpected_new_and_removed_services(conn):
     first, _ = _scan(conn, {V4: [_svc(443), _svc(80)]})
-    exposure.accept_baseline(conn, _aid(conn), first, accepted_by="Owner A")
+    exposure.accept_baseline(conn, _aid(conn), first, accepted_by="Owner A", stale_after_days=30)
     exposure.set_policy(conn, _aid(conn), ["443", "80"], created_by="Owner A")
 
     _, summary = _scan(conn, {V4: [_svc(443), _svc(8443, product="Jetty")]})
@@ -138,7 +142,7 @@ def test_unexpected_new_and_removed_services(conn):
 
 def test_new_service_inside_policy_is_info(conn):
     first, _ = _scan(conn, {V4: [_svc(443)]})
-    exposure.accept_baseline(conn, _aid(conn), first, accepted_by="Owner A")
+    exposure.accept_baseline(conn, _aid(conn), first, accepted_by="Owner A", stale_after_days=30)
     exposure.set_policy(conn, None, ["443", "80"], created_by="Owner A")
     _, summary = _scan(conn, {V4: [_svc(443), _svc(80)]})
     (f,) = [f for f in summary.findings if f["kind"] == "new_service"]
@@ -386,3 +390,67 @@ def test_report_renders_changes_unknown_and_escapes_provider_text(conn, tmp_path
     ).read_text()
     assert "_No active exposure findings._" in text
     assert f"`{V4}`: no change since scan #{sid}" in text
+
+
+# -- review regressions (freshness, exceptions while unknown, migration race) ---------------
+
+
+def test_undated_observation_is_unknown_and_resolves_nothing(conn):
+    exposure.set_policy(conn, None, [], created_by="Owner A")
+    _scan(conn, {V4: [_svc(8080)]})
+    statuses = [AssetStatus(V4, STATE_OBSERVED, provider_last_update=None)]
+    result = ScanResult(NOW, NOW, [Asset(V4)], [HostResult(V4, [], None, [])], statuses=statuses)
+    sid = store.begin_scan(conn, "shodan", NOW)
+    store.save_scan(conn, sid, result)
+    summary = exposure.evaluate_scan(conn, sid, stale_after_days=30, now=NOW)
+    assert _active(conn)[("unexpected_service", "8080/tcp")] == "open"
+    assert "age unknown" in summary.unknown[V4]
+    with pytest.raises(store.StoreError, match="age unknown"):
+        exposure.accept_baseline(conn, _aid(conn), sid, accepted_by="A", stale_after_days=30)
+
+
+def test_stale_scan_cannot_be_baseline_or_diff_reference(conn):
+    fresh, _ = _scan(conn, {V4: [_svc(443)]})
+    stale, _ = _scan(conn, {V4: [_svc(22)]}, last_update=NOW - timedelta(days=400))
+    with pytest.raises(store.StoreError, match="STALE"):
+        exposure.accept_baseline(conn, _aid(conn), stale, accepted_by="A", stale_after_days=30)
+    assert exposure.last_observed_scan(conn, _aid(conn), stale_after_days=30) == fresh
+    _, summary = _scan(conn, {V4: [_svc(443)]})
+    diff = summary.changes[V4]
+    assert (
+        diff.previous_scan == fresh and diff.empty
+    )  # compared with the fresh scan, not the stale one
+
+
+def test_expired_exception_reopens_even_while_asset_is_unknown(conn):
+    exposure.set_policy(conn, None, [], created_by="Owner A")
+    exposure.add_exception(
+        conn,
+        _aid(conn),
+        "unexpected_service",
+        "22/tcp",
+        reason="r",
+        approved_by="A",
+        days=7,
+        now=NOW,
+    )
+    _scan(conn, {V4: [_svc(22)]})
+    assert _active(conn)[("unexpected_service", "22/tcp")] == "suppressed"
+    _scan(conn, {V4: "no_data"}, now=NOW + timedelta(days=8))
+    assert _active(conn)[("unexpected_service", "22/tcp")] == "open"
+
+
+def test_migration_keeps_backup_when_another_process_already_migrated(tmp_path, monkeypatch):
+    path = tmp_path / "race.db"
+    original = list(store.MIGRATIONS)
+    monkeypatch.setattr(store, "MIGRATIONS", original[:1])
+    monkeypatch.setattr(store, "SCHEMA_VERSION", 1)
+    store.open_db(path, create=True).close()
+    monkeypatch.setattr(store, "MIGRATIONS", original)
+    monkeypatch.setattr(store, "SCHEMA_VERSION", len(original))
+    store.open_db(path).close()  # first process migrates and writes pre-v2.bak (v1)
+    stale_view = store._connect(path, readonly=False)
+    store._migrate(stale_view, path, 1)  # second process still believes it saw v1
+    stale_view.close()
+    with closing(sqlite3.connect(path.with_name("race.db.pre-v2.bak"))) as bak:
+        assert bak.execute("PRAGMA user_version").fetchone()[0] == 1  # not overwritten by v2

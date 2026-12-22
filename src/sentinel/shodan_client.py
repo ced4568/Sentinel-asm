@@ -88,6 +88,8 @@ def _cvss_scores(vulns: Any) -> dict[str, float]:
     if not isinstance(vulns, dict):
         return scores
     for cve, info in vulns.items():
+        if not _CVE_ID.match(str(cve)):
+            continue
         score = info.get("cvss") if isinstance(info, dict) else None
         if isinstance(score, int | float) and 0 <= score <= 10:
             scores[str(cve)] = float(score)
@@ -96,6 +98,7 @@ def _cvss_scores(vulns: Any) -> dict[str, float]:
 
 _CERT_TIME = "%Y%m%d%H%M%SZ"
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
+_CVE_ID = re.compile(r"^CVE-\d{4}-\d{4,7}$")
 
 
 def _parse_cert(item: dict[str, Any]) -> tuple[str | None, datetime | None, str | None]:
@@ -135,7 +138,9 @@ def _parse_service(item: dict[str, Any]) -> ServiceBanner | None:
         transport=transport,
         product=item.get("product") if isinstance(item.get("product"), str) else None,
         version=item.get("version") if isinstance(item.get("version"), str) else None,
-        cve_ids=sorted(str(c) for c in vulns) if isinstance(vulns, dict) else [],
+        cve_ids=sorted(str(c) for c in vulns if _CVE_ID.match(str(c)))
+        if isinstance(vulns, dict)
+        else [],
         cvss=_cvss_scores(vulns),
         seen_at=_parse_time(item.get("timestamp")),
         evidence_sha256=evidence,
