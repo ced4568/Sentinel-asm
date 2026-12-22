@@ -18,8 +18,11 @@ Two levels:
 from __future__ import annotations
 
 import ipaddress
+import json
+import os
 import re
-import socket
+import subprocess
+import sys
 from collections.abc import Callable
 
 IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
@@ -124,15 +127,72 @@ def parse_hostname(raw: str) -> str:
 
 Resolver = Callable[[str], list[str]]
 
+DNS_TIMEOUT_SECONDS = 5
+_MAX_ANSWERS = 64
+_MAX_ANSWER_BYTES = 16384
+# Environment the resolver child keeps: what libc's resolver reads, nothing else
+# (in particular never SHODAN_API_KEY).
+_RESOLVER_ENV = ("PATH", "LOCALDOMAIN", "RES_OPTIONS", "HOSTALIASES", "LANG", "LC_ALL")
+# Runs in a separate, isolated interpreter (-I -S) so a stalled getaddrinfo can be
+# killed. Prints a JSON list of address strings, or {"error": "<exception class>"}.
+_RESOLVER_CHILD = (
+    "import json, socket, sys\n"
+    "try:\n"
+    "    infos = socket.getaddrinfo(sys.argv[1], None, type=socket.SOCK_STREAM)\n"
+    "except OSError as exc:\n"
+    "    print(json.dumps({'error': exc.__class__.__name__}))\n"
+    "else:\n"
+    "    print(json.dumps(sorted({str(i[4][0]) for i in infos})))\n"
+)
 
-def system_resolver(name: str) -> list[str]:
-    # ponytail: system resolver, no timeout of its own (documented residual); inject
-    # a bounded resolver if DNS stalls matter.
+
+def system_resolver(name: str, timeout_s: float = DNS_TIMEOUT_SECONDS) -> list[str]:
+    """Resolve `name` with the system resolver, killed after `timeout_s` seconds.
+
+    getaddrinfo cannot be cancelled from a thread, so a thread with a timeout would
+    return while the lookup kept running. Instead the lookup runs in a child
+    process; on timeout subprocess.run kills it (SIGKILL) and reaps it before
+    raising, so no resolver work outlives the deadline. Cost: one short-lived
+    interpreter per hostname (tens of milliseconds).
+    """
+    if timeout_s <= 0:
+        raise ScopeError(f"{name}: not resolved (scan time budget exhausted)")
+    env = {k: os.environ[k] for k in _RESOLVER_ENV if k in os.environ}
     try:
-        infos = socket.getaddrinfo(name, None, type=socket.SOCK_STREAM)
+        proc = subprocess.run(  # noqa: S603  (fixed argv, no shell; name is validated)
+            [sys.executable, "-I", "-S", "-c", _RESOLVER_CHILD, name],
+            capture_output=True,
+            stdin=subprocess.DEVNULL,
+            timeout=timeout_s,
+            env=env,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        raise ScopeError(f"{name}: DNS resolution timed out after {timeout_s:g}s") from None
     except OSError as exc:
-        raise ScopeError(f"{name}: DNS resolution failed ({exc.__class__.__name__})") from None
-    return sorted({str(info[4][0]) for info in infos})
+        raise ScopeError(
+            f"{name}: DNS resolver could not start ({exc.__class__.__name__})"
+        ) from None
+    return _parse_resolver_output(name, proc.returncode, proc.stdout)
+
+
+def _parse_resolver_output(name: str, returncode: int, stdout: bytes) -> list[str]:
+    """Validate the child's answer. Anything unexpected is an error, never 'no addresses'."""
+    bad = ScopeError(f"{name}: DNS resolver returned an invalid answer")
+    if returncode != 0 or len(stdout) > _MAX_ANSWER_BYTES:
+        raise bad
+    try:
+        data = json.loads(stdout)
+    except ValueError:
+        raise bad from None
+    if isinstance(data, dict) and isinstance(data.get("error"), str):
+        cls = data["error"] if data["error"].isidentifier() else "error"
+        raise ScopeError(f"{name}: DNS resolution failed ({cls})")
+    if not isinstance(data, list) or len(data) > _MAX_ANSWERS:
+        raise bad
+    if not all(isinstance(x, str) for x in data):
+        raise bad
+    return data
 
 
 def resolve_hostname(name: str, resolver: Resolver = system_resolver) -> list[IPAddress]:

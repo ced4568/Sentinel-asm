@@ -23,7 +23,7 @@ from sentinel.settings import RuntimeSettings
 from sentinel.web import create_app, make_web_server
 from tests.wsgi_helpers import call_app
 
-NOW = datetime.now(UTC)
+NOW = datetime(2026, 12, 5, 12, 0, tzinfo=UTC)  # conftest.FIXTURE_NOW
 
 
 @pytest.fixture

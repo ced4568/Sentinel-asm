@@ -47,6 +47,21 @@ def _run(func):  # type: ignore[no-untyped-def]
     return wrapper
 
 
+def _locked(func):  # type: ignore[no-untyped-def]
+    """Like _run, under the scan lock: scope changes never race a running scan."""
+
+    def wrapper(db_path: Path, **kwargs):  # type: ignore[no-untyped-def]
+        try:
+            with store.scan_lock(db_path), closing(store.open_db(db_path)) as conn:
+                return func(conn, **kwargs)
+        except (store.StoreError, ScopeError) as exc:
+            raise click.ClickException(str(exc)) from exc
+
+    wrapper.__name__ = func.__name__
+    wrapper.__doc__ = func.__doc__
+    return wrapper
+
+
 # -- scope -------------------------------------------------------------------------------
 
 
@@ -61,7 +76,7 @@ def scope() -> None:
 @click.option("--authorized-by", required=True, help="Who attests monitoring is authorized.")
 @click.option("--note", help="Scope note (e.g. ownership or ticket reference).")
 @DB
-@_run
+@_locked
 def scope_add(conn, kind: str, value: str, authorized_by: str, note: str | None) -> None:  # type: ignore[no-untyped-def]
     """Add an authorized CIDR block (at most 256 addresses) or a hostname.
 
@@ -88,16 +103,43 @@ def scope_list(conn) -> None:  # type: ignore[no-untyped-def]
     if not entries:
         click.echo("No scope entries.")
     for e in entries:
+        state = "enabled " if e.enabled else "DISABLED"
+        derived = f" · {store.derived_asset_count(conn, e.id)} asset(s)" if e.kind == "cidr" else ""
         click.echo(
-            f"#{e.id:<4} {e.kind:<5} {e.value:<43} authorized by {e.authorized_by} "
-            f"at {e.authorized_at}"
+            f"#{e.id:<4} {e.kind:<5} {e.value:<43} {state} authorized by {e.authorized_by} "
+            f"at {e.authorized_at}{derived}"
         )
+
+
+@scope.command("disable")
+@click.argument("entry_id", type=int)
+@DB
+@_locked
+def scope_disable(conn, entry_id: int) -> None:  # type: ignore[no-untyped-def]
+    """Pause a scope entry: no resolution, no lookups for it. History is kept."""
+    entry = store.set_scope_entry_enabled(conn, entry_id, False)
+    click.echo(f"Disabled scope entry #{entry.id} {entry.kind} {entry.value}.")
+
+
+@scope.command("enable")
+@click.argument("entry_id", type=int)
+@DB
+@_locked
+def scope_enable(conn, entry_id: int) -> None:  # type: ignore[no-untyped-def]
+    """Resume a scope entry. Assets you removed or disabled individually stay that way."""
+    entry = store.get_scope_entry(conn, entry_id)
+    if entry.kind == "cidr":  # re-validate: the rules or the documentation opt-in may differ now
+        expand_cidr(entry.value, allow_documentation=allow_documentation_addresses())
+    else:
+        parse_hostname(entry.value)
+    entry = store.set_scope_entry_enabled(conn, entry_id, True)
+    click.echo(f"Enabled scope entry #{entry.id} {entry.kind} {entry.value}.")
 
 
 @scope.command("remove")
 @click.argument("entry_id", type=int)
 @DB
-@_run
+@_locked
 def scope_remove(conn, entry_id: int) -> None:  # type: ignore[no-untyped-def]
     """Remove a scope entry; assets it created are removed from scanning (history kept)."""
     count = store.remove_scope_entry(conn, entry_id)

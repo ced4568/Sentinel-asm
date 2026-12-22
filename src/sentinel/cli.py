@@ -5,26 +5,29 @@ from __future__ import annotations
 import functools
 import logging
 import logging.config
+import math
 import os
+import time
 from collections.abc import Callable
 from contextlib import closing
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import click
 import yaml
 
-from sentinel import store
+from sentinel import clock, store
 from sentinel.config import ConfigError, ReportsConfig, load_config
 from sentinel.demo import DEMO_BANNER, DemoDataError, load_demo_scan
-from sentinel.exposure import ExposureSummary, evaluate_scan
+from sentinel.exposure import ExposureSummary, evaluate_scan, unusable_reason
 from sentinel.models import Finding, ScanResult
 from sentinel.reports import generate_json_report, generate_markdown_report
 from sentinel.scope import (
+    DNS_TIMEOUT_SECONDS,
     MAX_LOOKUPS_PER_SCAN,
     ScopeError,
     expand_cidr,
+    parse_hostname,
     parse_ip,
     parse_scope_target,
     resolve_hostname,
@@ -129,11 +132,17 @@ def _run_live(
     _configure_logging(Path("config/logging.yaml"))
     deadline = float(cfg.history.scan_deadline_seconds)
     # The client enforces the same budget on its own waits and socket timeouts.
-    client = ShodanClient(cfg.shodan_api_key, deadline_s=deadline)
+    # Defence in depth: the CLI checks scope itself, and also turns on the opt-in
+    # guards so a target that slipped past would still be refused before a request.
+    allow_doc = allow_documentation_addresses()
+    client = ShodanClient(
+        cfg.shodan_api_key, deadline_s=deadline, require_scope=True, allow_documentation=allow_doc
+    )
 
     exposure = None
     if db_path is not None and not targets:
-        result, exposure = _scan_inventory(db_path, cfg, client, deadline, run_scan)
+        scan = functools.partial(run_scan, require_scope=True, allow_documentation=allow_doc)
+        result, exposure = _scan_inventory(db_path, cfg, client, deadline, scan)
     else:
         if db_path is not None:
             click.echo("Warning: --target given; results are report-only and not saved to the DB.")
@@ -143,12 +152,30 @@ def _run_live(
                 "No targets to scan. Pass --target or set 'targets' in config.yaml."
             )
         _require_in_scope(scan_targets, fix="Fix the --target values or config 'targets'.")
-        result = run_scan(scan_targets, client.lookup_host, deadline_s=deadline)
+        result = run_scan(
+            scan_targets,
+            client.lookup_host,
+            deadline_s=deadline,
+            require_scope=True,
+            allow_documentation=allow_doc,
+        )
 
     click.echo(f"Scanned {len(result.hosts)} host(s), {len(result.findings)} finding(s).")
-    unknown = [s for s in result.statuses if s.state != "observed"]
+    stale_days = cfg.history.stale_after_days
+    unknown = [
+        s
+        for s in result.statuses
+        if unusable_reason(
+            s.state,
+            s.provider_last_update.isoformat() if s.provider_last_update else None,
+            result.started_at,
+            stale_days,
+        )
+    ]
     if unknown:
-        click.echo(f"{len(unknown)} asset(s) UNKNOWN (not indexed or lookup failed).")
+        click.echo(
+            f"{len(unknown)} asset(s) UNKNOWN (not indexed, lookup failed, undated or stale)."
+        )
 
     if dry_run:
         click.echo("--dry-run set, no report written.")
@@ -192,15 +219,32 @@ def _require_in_scope(
         )
 
 
-def _inventory_targets(conn: Any, resolver: Any = None) -> tuple[list[str], list[Finding]]:
+def _inventory_targets(
+    conn: Any,
+    resolver: Any = None,
+    *,
+    dns_timeout_s: float = DNS_TIMEOUT_SECONDS,
+    budget_s: float = math.inf,
+    monotonic: Any = time.monotonic,
+) -> tuple[list[str], list[Finding]]:
     """Enabled assets plus authorized scope entries, as single addresses to look up.
 
     CIDR entries expand (bounded) into inventory rows carrying the entry's attestation.
     Hostnames never add targets: an address they resolve to is looked up only if it
     is already authorized; anything else becomes a `dns_out_of_scope` finding.
+    Each name gets at most `dns_timeout_s`, and all names together at most `budget_s`;
+    a name that times out or is skipped for lack of budget is a `dns_error`, never clean.
+    Every scope entry is re-validated first: a hand-edited, invalid entry stops the
+    scan before anything is written or resolved.
     """
     allow_doc = allow_documentation_addresses()
+    end = monotonic() + budget_s
     entries = store.list_scope_entries(conn, enabled_only=True)
+    for entry in entries:  # fail closed on hand-edited rows, before any write
+        if entry.kind == "host":
+            parse_hostname(entry.value)
+        elif entry.kind != "cidr":
+            raise ScopeError(f"scope entry {entry.id} has unknown kind {entry.kind!r}")
     live_entries = {e.id for e in entries}
     targets = {
         a.address
@@ -225,8 +269,16 @@ def _inventory_targets(conn: Any, resolver: Any = None) -> tuple[list[str], list
         if row is not None:
             targets.add(row.address)
     for entry in (e for e in entries if e.kind == "host"):
+        timeout = min(dns_timeout_s, end - monotonic())
+        if timeout <= 0:
+            detail = "not resolved (scan time budget exhausted); its addresses were not checked"
+            extra.append(Finding("dns_error", entry.value, detail, "warning"))
+            continue
         try:
-            resolved = resolve_hostname(entry.value, resolver or system_resolver)
+            resolved = resolve_hostname(
+                parse_hostname(entry.value),
+                resolver or functools.partial(system_resolver, timeout_s=timeout),
+            )
         except ScopeError as exc:
             extra.append(Finding("dns_error", entry.value, str(exc), "warning"))
             continue
@@ -247,7 +299,7 @@ def _inventory_targets(conn: Any, resolver: Any = None) -> tuple[list[str], list
 
 
 def _scan_inventory(
-    db_path: Path, cfg: Any, client: Any, deadline: float, run_scan: Any
+    db_path: Path, cfg: Any, client: Any, deadline: float, guarded_scan: Any
 ) -> tuple[ScanResult, ExposureSummary]:
     """Scan enabled inventory assets, save the result atomically and evaluate exposure."""
     retention_days = cfg.history.retention_days
@@ -255,15 +307,19 @@ def _scan_inventory(
         with store.scan_lock(db_path):
             conn = store.open_db(db_path)
             try:
-                addresses, dns_findings = _inventory_targets(conn)
+                started = time.monotonic()
+                addresses, dns_findings = _inventory_targets(
+                    conn, dns_timeout_s=cfg.history.dns_timeout_seconds, budget_s=deadline
+                )
+                deadline = max(0.0, deadline - (time.monotonic() - started))
                 if not addresses:
                     raise click.ClickException(
                         "No enabled assets in the inventory. Add one with `sentinel asset add`."
                     )
                 _require_in_scope(addresses)
-                scan_id = store.begin_scan(conn, "shodan", datetime.now(UTC))
+                scan_id = store.begin_scan(conn, "shodan", clock.now())
                 try:
-                    result: ScanResult = run_scan(
+                    result: ScanResult = guarded_scan(
                         addresses, client.lookup_host, deadline_s=deadline
                     )
                 except BaseException:

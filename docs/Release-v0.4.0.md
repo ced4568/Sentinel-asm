@@ -1,6 +1,6 @@
 # Release v0.4.0 — notes, migration, rollback
 
-Status: **release candidate, not released.** Requires maintainer approval before merge, tag or publication. Nothing is published to PyPI.
+Status: **released 2026-12-22** (tag `v0.4.0`). Nothing is published to PyPI.
 
 ## Release notes
 

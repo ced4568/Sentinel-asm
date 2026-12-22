@@ -10,8 +10,8 @@ from __future__ import annotations
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import replace
-from datetime import UTC, datetime
 
+from sentinel import clock as wallclock
 from sentinel.findings import cve_findings, not_indexed_finding, scan_error_finding
 from sentinel.models import (
     STATE_ERROR,
@@ -23,7 +23,7 @@ from sentinel.models import (
     HostResult,
     ScanResult,
 )
-from sentinel.scope import ScopeError, parse_ip
+from sentinel.scope import ScopeError, parse_ip, parse_scope_target
 from sentinel.shodan_client import NotIndexedError, ShodanClientError
 
 Lookup = Callable[[str], HostResult]
@@ -37,13 +37,32 @@ def run_scan(
     deadline_s: float = DEFAULT_DEADLINE_S,
     clock: Callable[[], float] = time.monotonic,
     provider: str = "shodan",
+    require_scope: bool = False,
+    allow_documentation: bool = False,
 ) -> ScanResult:
     """Look up every target until the overall deadline.
 
     Targets not reached before the deadline are recorded as errors. A lookup
     already in flight is bounded by the provider's own timeouts and retries.
+
+    By default targets are checked for syntax only (a bare IP), as in v0.4.0.
+    `require_scope=True` is an opt-in guard for library callers: every target
+    must pass `parse_scope_target` (public, globally routable) before any lookup,
+    otherwise ScopeError is raised and nothing is looked up. It checks the
+    address class only. It cannot know which addresses you are authorized to
+    monitor; that is the CLI inventory's job.
     """
-    started_at = datetime.now(UTC)
+    if require_scope:
+        targets = list(targets)
+        refused = []
+        for raw in targets:
+            try:
+                parse_scope_target(raw, allow_documentation=allow_documentation)
+            except ScopeError as exc:
+                refused.append(str(exc))
+        if refused:
+            raise ScopeError("refusing to scan, nothing looked up: " + "; ".join(refused))
+    started_at = wallclock.now()
     deadline = clock() + deadline_s
     assets: list[Asset] = []
     hosts: list[HostResult] = []
@@ -81,7 +100,7 @@ def run_scan(
 
     return ScanResult(
         started_at=started_at,
-        finished_at=datetime.now(UTC),
+        finished_at=wallclock.now(),
         assets=assets,
         hosts=hosts,
         findings=findings,
