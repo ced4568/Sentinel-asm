@@ -40,7 +40,7 @@ def test_every_target_gets_exactly_one_state():
     assert len(result.assets) == 5  # fixes "Assets scanned: 0"
     assert result.statuses[0].provider_last_update == LAST
     assert result.hosts[0].ip == "203.0.113.1"  # canonical address, not provider's string
-    assert "hostnames are not supported" in (result.statuses[3].error or "")
+    assert "scope add host" in (result.statuses[3].error or "")
     assert not result.synthetic
 
 

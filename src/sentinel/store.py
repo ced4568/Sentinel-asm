@@ -21,6 +21,7 @@ import json
 import os
 import sqlite3
 from collections.abc import Iterator
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -106,6 +107,86 @@ MIGRATIONS: list[str] = [
     ) STRICT;
     CREATE INDEX observations_asset_scan ON observations (asset_id, scan_id);
     """,
+    # 2 — v0.4.0: scope entries, certificates, policies, baselines, findings, exceptions
+    """
+    CREATE TABLE scope_entries (
+      id INTEGER PRIMARY KEY,
+      kind TEXT NOT NULL CHECK (kind IN ('cidr', 'host')),
+      value TEXT NOT NULL UNIQUE,
+      authorized_by TEXT NOT NULL CHECK (length(trim(authorized_by)) > 0),
+      authorized_at TEXT NOT NULL,
+      note TEXT,
+      enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+      created_at TEXT NOT NULL
+    ) STRICT;
+    ALTER TABLE assets ADD COLUMN scope_entry_id INTEGER
+      REFERENCES scope_entries(id) ON DELETE SET NULL;
+
+    ALTER TABLE observations ADD COLUMN cert_sha256 TEXT;
+    ALTER TABLE observations ADD COLUMN cert_not_after TEXT;
+    ALTER TABLE observations ADD COLUMN cert_subject TEXT;
+
+    CREATE TABLE policies (
+      id INTEGER PRIMARY KEY,
+      asset_id INTEGER REFERENCES assets(id) ON DELETE CASCADE,
+      version INTEGER NOT NULL,
+      allowed TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      created_by TEXT NOT NULL CHECK (length(trim(created_by)) > 0),
+      superseded_at TEXT
+    ) STRICT;
+    CREATE UNIQUE INDEX policies_current ON policies (coalesce(asset_id, 0))
+      WHERE superseded_at IS NULL;
+
+    CREATE TABLE baselines (
+      asset_id INTEGER PRIMARY KEY REFERENCES assets(id) ON DELETE CASCADE,
+      scan_id INTEGER REFERENCES scans(id) ON DELETE SET NULL,
+      services TEXT NOT NULL,
+      accepted_at TEXT NOT NULL,
+      accepted_by TEXT NOT NULL CHECK (length(trim(accepted_by)) > 0)
+    ) STRICT;
+
+    CREATE TABLE findings (
+      id INTEGER PRIMARY KEY,
+      asset_id INTEGER NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL CHECK (kind IN ('unexpected_service', 'new_service', 'removed_service',
+        'cve', 'cert_expiry', 'cert_change', 'unknown_state')),
+      key TEXT NOT NULL,
+      severity TEXT NOT NULL,
+      state TEXT NOT NULL
+        CHECK (state IN ('open', 'acknowledged', 'suppressed', 'resolved', 'reopened')),
+      detail TEXT NOT NULL,
+      first_seen_scan INTEGER REFERENCES scans(id) ON DELETE SET NULL,
+      last_seen_scan INTEGER REFERENCES scans(id) ON DELETE SET NULL,
+      resolved_scan INTEGER REFERENCES scans(id) ON DELETE SET NULL,
+      observed_at TEXT,
+      confidence TEXT NOT NULL DEFAULT 'provider_reported'
+        CHECK (confidence IN ('provider_reported', 'provider_inferred', 'stale')),
+      UNIQUE (asset_id, kind, key)
+    ) STRICT;
+
+    CREATE TABLE finding_events (
+      id INTEGER PRIMARY KEY,
+      finding_id INTEGER NOT NULL REFERENCES findings(id) ON DELETE CASCADE,
+      at TEXT NOT NULL,
+      from_state TEXT,
+      to_state TEXT NOT NULL,
+      actor TEXT NOT NULL,
+      reason TEXT
+    ) STRICT;
+
+    CREATE TABLE exceptions (
+      id INTEGER PRIMARY KEY,
+      asset_id INTEGER NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL,
+      key TEXT NOT NULL,
+      reason TEXT NOT NULL CHECK (length(trim(reason)) > 0),
+      approved_by TEXT NOT NULL CHECK (length(trim(approved_by)) > 0),
+      created_at TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      revoked_at TEXT
+    ) STRICT;
+    """,
 ]
 SCHEMA_VERSION = len(MIGRATIONS)
 
@@ -125,6 +206,18 @@ class AssetRow:
     scope_note: str | None
     enabled: bool
     deleted_at: str | None
+    scope_entry_id: int | None = None
+
+
+@dataclass(frozen=True)
+class ScopeEntry:
+    id: int
+    kind: str  # cidr | host
+    value: str
+    authorized_by: str
+    authorized_at: str
+    note: str | None
+    enabled: bool
 
 
 def _now() -> str:
@@ -137,6 +230,18 @@ def _iso(value: datetime | None) -> str | None:
 
 def _dt(value: str | None) -> datetime | None:
     return datetime.fromisoformat(value) if value else None
+
+
+def attestation(text: str, field: str) -> str:
+    """Validate a self-declared actor/attestation/reason: printable, 1..200 chars."""
+    text = (text or "").strip()
+    if not text:
+        raise StoreError(f"{field} is required")
+    if len(text) > MAX_ATTESTATION_CHARS or not text.isprintable():
+        raise StoreError(
+            f"{field} must be printable text of at most {MAX_ATTESTATION_CHARS} characters"
+        )
+    return text
 
 
 # -- files & connections -----------------------------------------------------
@@ -225,10 +330,24 @@ def _migrate(conn: sqlite3.Connection, path: Path, version: int) -> None:
     if version == SCHEMA_VERSION:
         return
     if version > 0:
-        backup(conn, path.with_name(f"{path.name}.pre-v{SCHEMA_VERSION}.bak"), overwrite=True)
+        dest = path.with_name(f"{path.name}.pre-v{SCHEMA_VERSION}.bak")
+        tmp = path.with_name(f".{dest.name}.tmp")
+        backup(conn, tmp, overwrite=True)
+        with closing(sqlite3.connect(tmp)) as copy:
+            copied = copy.execute("PRAGMA user_version").fetchone()[0]
+        if copied != version:  # another process migrated meanwhile: keep its backup
+            tmp.unlink()
+            version = _check_compatible(conn, path)
+            if version == SCHEMA_VERSION:
+                return
+            raise StoreError(f"{path.name} changed during migration; retry")
+        os.replace(tmp, dest)
     for target in range(version + 1, SCHEMA_VERSION + 1):
         # executescript would commit implicitly, so run statements in an explicit transaction.
         with transaction(conn):
+            current = conn.execute("PRAGMA user_version").fetchone()[0]
+            if current >= target:  # applied by a concurrent process under its write lock
+                continue
             for statement in _split_sql(MIGRATIONS[target - 1]):
                 conn.execute(statement)
             if target == 1:
@@ -339,6 +458,7 @@ def _asset(row: sqlite3.Row) -> AssetRow:
         scope_note=row["scope_note"],
         enabled=bool(row["enabled"]),
         deleted_at=row["deleted_at"],
+        scope_entry_id=row["scope_entry_id"],
     )
 
 
@@ -361,13 +481,7 @@ def add_asset(
     `authorized_by` is a self-declared attestation recorded for audit; Sentinel
     cannot verify ownership. Re-adding a soft-deleted asset requires a new one.
     """
-    authorized_by = authorized_by.strip()
-    if not authorized_by:
-        raise StoreError("authorized_by is required")
-    if len(authorized_by) > MAX_ATTESTATION_CHARS or not authorized_by.isprintable():
-        raise StoreError(
-            f"authorized_by must be printable text of at most {MAX_ATTESTATION_CHARS} characters"
-        )
+    authorized_by = attestation(authorized_by, "authorized_by")
     now = _now()
     existing = get_asset(conn, address)
     with transaction(conn):
@@ -437,6 +551,90 @@ def remove_asset(conn: sqlite3.Connection, address: str, *, purge: bool = False)
         conn.execute("VACUUM")
 
 
+# -- scope entries (authorized CIDR blocks and hostnames) -------------------------
+
+
+def _entry(row: sqlite3.Row) -> ScopeEntry:
+    return ScopeEntry(
+        id=row["id"],
+        kind=row["kind"],
+        value=row["value"],
+        authorized_by=row["authorized_by"],
+        authorized_at=row["authorized_at"],
+        note=row["note"],
+        enabled=bool(row["enabled"]),
+    )
+
+
+def add_scope_entry(
+    conn: sqlite3.Connection, kind: str, value: str, *, authorized_by: str, note: str | None = None
+) -> ScopeEntry:
+    """Record an authorized CIDR block or hostname (value already validated by sentinel.scope)."""
+    authorized_by = attestation(authorized_by, "authorized_by")
+    now = _now()
+    try:
+        with transaction(conn):
+            cur = conn.execute(
+                "INSERT INTO scope_entries (kind, value, authorized_by, authorized_at, note,"
+                " created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                (kind, value, authorized_by, now, note, now),
+            )
+    except sqlite3.IntegrityError:
+        raise StoreError(f"{value} is already a scope entry") from None
+    row = conn.execute("SELECT * FROM scope_entries WHERE id = ?", (cur.lastrowid,)).fetchone()
+    return _entry(row)
+
+
+def list_scope_entries(conn: sqlite3.Connection, *, enabled_only: bool = False) -> list[ScopeEntry]:
+    sql = "SELECT * FROM scope_entries" + (" WHERE enabled = 1" if enabled_only else "")
+    return [_entry(r) for r in conn.execute(sql + " ORDER BY kind, value")]
+
+
+def remove_scope_entry(conn: sqlite3.Connection, entry_id: int) -> int:
+    """Delete a scope entry and soft-delete the assets it created. Returns that count."""
+    if conn.execute("SELECT 1 FROM scope_entries WHERE id = ?", (entry_id,)).fetchone() is None:
+        raise StoreError(f"scope entry #{entry_id} not found")
+    now = _now()
+    with transaction(conn):
+        cur = conn.execute(
+            "UPDATE assets SET deleted_at = ?, enabled = 0, updated_at = ?"
+            " WHERE scope_entry_id = ? AND deleted_at IS NULL",
+            (now, now, entry_id),
+        )
+        conn.execute("DELETE FROM scope_entries WHERE id = ?", (entry_id,))
+    return cur.rowcount
+
+
+def ensure_derived_asset(
+    conn: sqlite3.Connection, address: str, family: int, entry: ScopeEntry
+) -> AssetRow | None:
+    """Inventory row for an address expanded from a CIDR entry.
+
+    Returns the asset to scan, or None when the address was removed or disabled
+    (a person's removal always wins over expansion). Attestation comes from the entry.
+    """
+    existing = get_asset(conn, address)
+    if existing is not None:
+        return existing if existing.enabled and existing.deleted_at is None else None
+    now = _now()
+    with transaction(conn):
+        conn.execute(
+            "INSERT INTO assets (address, family, authorized_by, authorized_at, scope_note,"
+            " scope_entry_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                address,
+                family,
+                entry.authorized_by,
+                entry.authorized_at,
+                f"via scope entry #{entry.id} ({entry.value})",
+                entry.id,
+                now,
+                now,
+            ),
+        )
+    return get_asset(conn, address)
+
+
 # -- scans ---------------------------------------------------------------------
 
 
@@ -487,8 +685,8 @@ def save_scan(conn: sqlite3.Connection, scan_id: int, result: ScanResult) -> str
             for svc in host.services if host and st.state == STATE_OBSERVED else []:
                 conn.execute(
                     "INSERT INTO observations (scan_id, asset_id, port, transport, product,"
-                    " version, cve_ids, cvss, provider_seen_at, evidence_sha256)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    " version, cve_ids, cvss, provider_seen_at, evidence_sha256, cert_sha256,"
+                    " cert_not_after, cert_subject) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         scan_id,
                         asset.id,
@@ -500,6 +698,9 @@ def save_scan(conn: sqlite3.Connection, scan_id: int, result: ScanResult) -> str
                         json.dumps(svc.cvss),
                         _iso(svc.seen_at),
                         svc.evidence_sha256,
+                        svc.cert_sha256,
+                        _iso(svc.cert_not_after),
+                        svc.cert_subject,
                     ),
                 )
         conn.execute(
@@ -563,6 +764,9 @@ def load_scan(conn: sqlite3.Connection, scan_id: int) -> ScanResult | None:
                     cvss=json.loads(o["cvss"]),
                     seen_at=_dt(o["provider_seen_at"]),
                     evidence_sha256=o["evidence_sha256"],
+                    cert_sha256=o["cert_sha256"],
+                    cert_not_after=_dt(o["cert_not_after"]),
+                    cert_subject=o["cert_subject"],
                 )
                 for o in conn.execute(
                     "SELECT * FROM observations WHERE scan_id = ? AND asset_id = ? ORDER BY port",

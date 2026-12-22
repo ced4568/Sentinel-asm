@@ -8,7 +8,32 @@ Releases are git tags only; nothing is published to PyPI or a container registry
 
 ## [Unreleased]
 
-## [0.3.0] - Unreleased
+## [0.4.0] - Unreleased
+
+Exposure intelligence. See [docs/Data.md](docs/Data.md#exposure-intelligence-v040), [docs/Release-v0.4.0.md](docs/Release-v0.4.0.md) and [docs/ThreatModel.md](docs/ThreatModel.md) (T17–T21).
+
+### Added
+- **Schema v2** (automatic migration with `<db>.pre-v2.bak`): `scope_entries`, `policies`, `baselines`, `findings`, `finding_events`, `exceptions`; certificate columns on `observations`; `assets.scope_entry_id`.
+- `sentinel scope add cidr|host`, `scope list`, `scope remove`. CIDR blocks are limited to 256 addresses (IPv4 /24, IPv6 /120) and expand into attested inventory rows. Hostnames never widen scope: addresses they resolve to are looked up only if already authorized, otherwise they are reported as `dns_out_of_scope` (HIGH).
+- At most 256 provider lookups per scan; a larger target set refuses the whole scan before any lookup.
+- `sentinel policy set|show`: versioned allowed-port policies per asset, with a default.
+- `sentinel baseline accept|show`: accepted exposure baselines (refused from unknown results).
+- `sentinel finding list|ack|events`: persisted lifecycle (`open`, `acknowledged`, `suppressed`, `resolved`, `reopened`) for `unexpected_service`, `new_service`, `removed_service`, `cve`, `cert_expiry`, `cert_change`, `unknown_state`, with an audit trail.
+- `sentinel exception add|list|revoke`: exact-key suppressions that must expire within 365 days and reopen their finding on expiry or revocation.
+- Certificate intelligence from the provider's indexed `ssl.cert` block (SHA-256, expiry, subject CN); `ssl_monitor.warn_days_before_expiry` now applies.
+- Reports: *Exposure findings*, *Changes since the previous observation* and *UNKNOWN exposure* sections.
+
+### Changed
+- JSON report schema `sentinel.scan-report/3`: adds `exposure` (null for report-only scans) and certificate fields on services.
+- Markdown table cells built from provider text collapse whitespace and escape `|`.
+- `ssl_monitor.warn_days_before_expiry` must be a positive integer.
+- Missing, undated or stale data never resolves a finding, becomes a baseline or serves as a diff reference; it opens `unknown_state`.
+- Provider vuln keys that are not CVE IDs are dropped; hostnames, org, CVEs and finding details are escaped in Markdown reports.
+
+### Not changed
+- SQLite, single tenant. MIT licence. No new dependencies. Passive only: no scanning, no TLS handshakes.
+
+## [0.3.0] - 2026-12-22
 
 Inventory, persistence and history. See [docs/Data.md](docs/Data.md) and [docs/ThreatModel.md](docs/ThreatModel.md).
 

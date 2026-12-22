@@ -17,7 +17,10 @@ SENTINEL_MODE=live sentinel-web                    # read-only viewer on 127.0.0
 
 ## Inventory and authorized scope
 
-- Only **single public IPv4/IPv6 addresses** are accepted. Private, loopback, link-local, multicast, reserved, shared (CGNAT) and unspecified addresses are refused, and so are hostnames and CIDR ranges (planned for v0.4.0).
+- `asset add` accepts only **single public IPv4/IPv6 addresses**. Private, loopback, link-local, multicast, reserved, shared (CGNAT) and unspecified addresses are refused.
+- `scope add cidr <block>` (v0.4.0) authorizes a block of **at most 256 addresses** (IPv4 `/24` or smaller, IPv6 `/120` or smaller). Larger blocks are refused, never truncated. Every address in the block must pass the public-address check. At scan time the block's addresses become inventory rows carrying the entry's attestation (`scope_note` says which entry). `asset remove` on one of them wins over expansion: it is not re-added. `scope remove` removes the entry and stops scanning the assets it created (history kept).
+- `scope add host <name>` (v0.4.0) records a hostname. **A hostname never widens scope.** It is resolved at scan time, and the scan only covers addresses that are already authorized (an inventory asset or an address in an authorized CIDR block). Any other address it resolves to is reported as a HIGH `dns_out_of_scope` finding and is **not** looked up. Resolution failures are reported, never guessed around.
+- A scan performs at most **256 provider lookups**. If the inventory plus expanded scope would exceed that, the whole scan is refused before any lookup.
 - `--authorized-by` is required: printable text, at most 200 characters. It records who attests that monitoring the address is authorized, with a timestamp. **It is a self-declared attestation for audit, not verified ownership.** Sentinel cannot check who owns an address. Monitor only what you own or are explicitly authorized to assess. Re-adding a removed asset requires a new attestation, and `asset update` cannot change it.
 - `asset remove` stops scanning but keeps history. `asset remove --purge` deletes the asset and all of its history, then compacts the file (`VACUUM`, with `secure_delete` on) so the data no longer exists in the database file. Backups and `.bak` files made earlier still contain it: delete those too if authorization was revoked.
 - `--target` still works for ad-hoc lookups. With a database configured, those results are report-only and never saved.
@@ -41,7 +44,20 @@ Freshness is kept at two levels: the provider's `last_update` per host and the p
 
 **Banners:** raw service banners are not stored or exported (they can contain sensitive strings). Only a SHA-256 of each raw banner is kept (`evidence_sha256`), so a later version can tell when a banner changed without keeping its contents.
 
-## Schema (v1)
+## Exposure intelligence (v0.4.0)
+
+Evaluated after every saved inventory scan. Only a **usable observation** counts as evidence: state `observed`, with a provider last-update time, no older than `stale_after_days` when its scan ran. An observation without a provider timestamp is of unknown age and is treated as UNKNOWN.
+
+- **Policies:** `sentinel policy set <address>|--default --allow 443/tcp --allow 80 --by <name>`. The asset policy wins over the default. No policy means no `unexpected_service` checks. Every change creates a new version; old versions are kept.
+- **Baselines:** `sentinel baseline accept <address> [--scan N] --by <name>` accepts the services observed in a scan (default: the latest usable one). Refused for `no_data`, `error`, undated and stale results. Pass `--stale-after-days` (or `SENTINEL_STALE_AFTER_DAYS`) if your `history.stale_after_days` is not 30.
+- **Findings** (`sentinel finding list|ack|events`): `unexpected_service` (outside policy, HIGH), `new_service` (not in the baseline), `removed_service`, `cve` (one per service and CVE, CVSS severity), `cert_expiry` (provider-observed certificate within `ssl_monitor.warn_days_before_expiry`), `cert_change`, and `unknown_state`.
+- **Lifecycle:** `open` → `acknowledged` (by a person) → `resolved` (absent from a fresh observed scan) → `reopened` (seen again). Every change is written to `finding_events` with the actor and reason.
+- **Missing or stale data never resolves a finding**, never produces a diff and never clears exposure. It opens an `unknown_state` finding instead, and the report lists the asset under *UNKNOWN exposure*.
+- **Exceptions:** `sentinel exception add <address> --kind K --key KEY --reason R --days N --by <name>` suppresses exactly one finding. `--days` is required (1–365). When an exception expires or is revoked, the finding reopens at the next scan. `unknown_state` cannot be excepted.
+- **Change detection:** each report compares every asset with its previous *usable* observation: added, removed, and changed (product, version or certificate) ports.
+- **Certificates:** parsed only from the provider's indexed `ssl.cert` block (SHA-256, expiry, subject CN). Sentinel never performs a TLS handshake.
+
+## Schema (v2)
 
 `PRAGMA user_version` holds the schema version. Tables are `STRICT` and foreign keys are enforced.
 
@@ -51,9 +67,15 @@ Freshness is kept at two levels: the provider's `last_update` per host and the p
 | `assets` | address, family (4/6), label, `authorized_by`, `authorized_at`, scope note, enabled, soft-delete timestamp |
 | `scans` | start/finish time, status (`running`, `ok`, `partial`, `failed`, `interrupted`), provider, Sentinel version |
 | `asset_scan_status` | per scan and asset: state, provider last update, hostnames, org, sanitized error |
-| `observations` | per scan and asset: port, transport, product, version, CVE ids, CVSS scores, provider seen-at, banner SHA-256, confidence (`provider_reported`) |
+| `observations` | per scan and asset: port, transport, product, version, CVE ids, CVSS scores, provider seen-at, banner SHA-256, certificate SHA-256 / not-after / subject (v2), confidence (`provider_reported`) |
+| `scope_entries` (v2) | authorized CIDR blocks and hostnames, with attestation |
+| `policies` (v2) | versioned allowed ports per asset or default (`asset_id` NULL) |
+| `baselines` (v2) | accepted services per asset, source scan, who accepted it and when |
+| `findings` (v2) | one row per (asset, kind, key): severity, state, detail, first/last/resolved scan, provider observed-at, confidence |
+| `finding_events` (v2) | append-only state history: from, to, actor, reason |
+| `exceptions` (v2) | suppression for one (asset, kind, key) with a mandatory expiry; revocable |
 
-Findings are derived when read, not stored. A persisted finding lifecycle arrives in v0.4.0 as schema v2.
+`assets` gains `scope_entry_id` (v2). The per-scan findings in reports are still derived from observations; the lifecycle tables hold state across scans.
 
 ## Integrity and concurrency
 
@@ -65,7 +87,7 @@ Findings are derived when read, not stored. A persisted finding lifecycle arrive
 
 - Migrations are forward-only. Each runs in one transaction and is applied automatically by any writing CLI command. Before migrating an existing database, Sentinel writes `<db>.pre-v<N>.bak`.
 - A database from a **newer** Sentinel is refused ("upgrade Sentinel") rather than modified.
-- **Rollback:** reinstall the previous wheel (check its SHA-256 against the release tag), then `sentinel db restore <db>.pre-v<N>.bak --yes`.
+- **Rollback:** reinstall the previous wheel (check its SHA-256 against the release tag), then `sentinel db restore <db>.pre-v<N>.bak --yes`. For v0.4.0 → v0.3.0 that file is `<db>.pre-v2.bak`. v0.3.0 refuses a v2 database, so restoring the backup is required. Scans, policies, baselines, findings and exceptions recorded after the upgrade are lost on rollback; take `sentinel db backup` first if you may want them back.
 
 ## Retention
 
