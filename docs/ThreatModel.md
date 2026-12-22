@@ -1,4 +1,4 @@
-# Threat model (v0.3.0)
+# Threat model (v0.4.0)
 
 Scope: a single operator running Sentinel on a host they control, with a local SQLite database and an optional loopback web viewer.
 
@@ -40,9 +40,14 @@ Out of scope: a compromised host or root user, the correctness of Shodan's data,
 | T13 | Missing data read as "safe" | Explicit `no_data`/`error` states rendered as UNKNOWN; stale flag | `test_live_viewer_renders_latest_scan_with_states`, `test_missing_data_is_never_silently_dropped` |
 | T14 | Partial/corrupt history after a crash or bad restore | Atomic scan save, interrupted-scan marking, scan lock, verified atomic restore, pre-migration backup | `test_save_failure_rolls_back_whole_scan`, `test_interrupted_scan_is_marked_on_next_scan`, `test_restore_refuses_bad_backups_and_leaves_live_db_untouched`, `test_failed_migration_rolls_back_and_leaves_database_usable` |
 | T15 | Web request triggers a scan or provider call | Web code never imports the provider, the HTTP client or the scanner | `test_web_never_imports_provider_or_http_client`, `test_index_live_shows_notice_and_never_scans` |
+| T17 | CIDR scope used to sweep large ranges | Blocks limited to 256 addresses (IPv4 /24, IPv6 /120), refused not truncated; every address must be public; at most 256 lookups per scan, else the whole scan is refused; a revoked documentation opt-in fails the scan closed | `test_scope_entries.py::test_blocks_larger_than_256_addresses_are_refused_not_truncated`, `test_bad_blocks_are_refused`, `test_lookup_cap_refuses_whole_scan`, `test_cidr_entry_fails_closed_when_doc_opt_in_is_revoked` |
+| T18 | DNS used to widen scope (hijacked or changed record) | Hostnames add no targets: only already-authorized addresses are looked up; others become HIGH `dns_out_of_scope` findings; resolver answers canonicalised, scoped/garbage dropped; tests can never reach real DNS (autouse guard) | `test_cidr_entry_scans_derived_assets_and_hostname_cannot_widen_scope`, `test_resolver_answers_are_canonicalised_and_garbage_dropped`, `test_dns_failures_and_empty_answers_are_reported_not_scanned`, `test_bad_hostnames_are_refused` |
+| T19 | Missing or stale data read as remediation | Only fresh observed scans resolve findings or produce diffs; otherwise `unknown_state` + UNKNOWN report section; baselines refused from unknown results | `test_exposure.py::test_missing_data_never_resolves_or_diffs`, `test_stale_observation_is_unknown_not_compliant`, `test_baseline_refused_from_unknown_results` |
+| T20 | Permanent or broad suppression hides exposure | Exceptions match one exact key, must expire within 365 days, reopen on expiry/revocation; `unknown_state` cannot be excepted; every state change audited with actor | `test_exception_suppresses_then_expiry_reopens`, `test_revoked_exception_reopens_at_next_scan`, `test_exception_matches_exact_key_only`, `test_exception_must_expire_within_a_year`, `test_finding_resolves_then_reopens_with_audit_trail` |
+| T21 | Provider text forges report content | Markdown table cells collapse whitespace and escape `\|`; cert fields parsed defensively (hex SHA-256, printable CN, strict time format) | `test_report_renders_changes_unknown_and_escapes_provider_text`, `test_malformed_cert_blocks_yield_nothing` |
 | T16 | Supply chain | `uv.lock` with hashes, hash-pinned build backend (`build-constraints.txt`), SHA-pinned actions, digest-pinned images, read-only token, pip-audit, gitleaks, reproducible wheel, SBOM and licence gate | CI |
 
-## Residual risks (accepted for v0.3.0)
+## Residual risks (accepted for v0.4.0)
 
 - **No authentication.** Anyone who can reach the loopback port (any local user, or anyone with an SSH tunnel) can read live data. Mitigations: loopback only, Host check. Authentication is planned no later than v0.8.0 and is a prerequisite for any remote access. **Do not put the live viewer behind a public reverse proxy.**
 - **The key travels in the URL query** (a Shodan API requirement). It is protected by TLS, but any HTTPS-intercepting proxy in the path would see it.
@@ -50,5 +55,7 @@ Out of scope: a compromised host or root user, the correctness of Shodan's data,
 - **No native Windows support for `--db`.** Without POSIX locking, database scans and restores refuse to run (`test_platform_without_file_locking_fails_safely`). Use WSL or Docker. Report-only scans still work.
 - **Deadline overshoot.** A lookup in flight can overrun the scan budget by at most one socket read, which is itself capped by the budget left. DNS resolution is not bounded by `requests`.
 - **Attestation is self-declared.** `--authorized-by` records a claim for audit. It does not prove ownership.
+- **Hostname attestation covers the name, not its future records.** A hostname can only point scans at already authorized addresses, but `dns_out_of_scope` relies on the resolver Sentinel runs on; a poisoned local resolver can hide a move. DNS resolution has no timeout of its own.
+- **Certificate data is provider-observed**, possibly days old, and not validated (chain, revocation, hostname match).
 - **Library callers bypass CLI scope checks.** `run_scan` and `ShodanClient` validate syntax only, and scope enforcement lives in the CLI.
 - **Shodan's terms** on storing and retaining results apply to the operator. Review them for your plan.

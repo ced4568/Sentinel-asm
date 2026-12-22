@@ -68,7 +68,7 @@ def test_asset_lifecycle(env):
     "address, message",
     [
         ("10.0.0.5", "not a public"),
-        ("example.com", "hostnames are not supported"),
+        ("example.com", "sentinel scope add host"),
         ("203.0.113.0/24", "CIDR"),
     ],
 )
@@ -119,7 +119,7 @@ def test_inventory_scan_persists_history_and_private_reports(env, tmp_path):
     assert "UNKNOWN (not indexed)" in text and "UNKNOWN (lookup failed)" in text
     assert "should-never-be-stored" not in text + js.read_text()  # raw banner
     data = json.loads(js.read_text())
-    assert data["report_schema"] == "sentinel.scan-report/2"
+    assert data["report_schema"] == "sentinel.scan-report/3"
     assert "banner" not in data["hosts"][0]["services"][0]
     assert data["hosts"][0]["services"][0]["evidence_sha256"]
 
@@ -165,7 +165,7 @@ def test_db_backup_restore_status_and_prune(env, tmp_path):
     restored = run(["db", "restore", "b.db", "--yes"], env)
     assert restored.exit_code == 0 and "Previous database kept" in restored.output
     assert "203.0.113.10" in run(["asset", "list"], env).output
-    assert "Schema v1; 3 asset(s)" in run(["db", "status"], env).output
+    assert "Schema v2; 3 asset(s)" in run(["db", "status"], env).output
     assert "Pruned 0 scan(s)" in run(["db", "prune", "--days", "30"], env).output
 
 
