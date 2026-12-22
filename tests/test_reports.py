@@ -67,3 +67,38 @@ def test_generate_markdown_report_creates_parent_dirs(tmp_path):
     generate_markdown_report(result, output_path)
 
     assert output_path.exists()
+
+
+def test_reports_are_private_and_count_assets(tmp_path):
+    import stat
+
+    from sentinel.models import Asset, AssetStatus
+
+    result = _sample_scan_result()
+    result.assets = [Asset("203.0.113.10"), Asset("203.0.113.11")]
+    result.statuses = [
+        AssetStatus("203.0.113.10", "observed"),
+        AssetStatus("203.0.113.11", "no_data"),
+    ]
+    result.hosts[0].services[0].banner = "raw banner must not be exported"
+    md = generate_markdown_report(result, tmp_path / "r" / "report.md")
+    js = generate_json_report(result, tmp_path / "r" / "report.json")
+
+    assert stat.S_IMODE(md.stat().st_mode) == 0o600
+    assert stat.S_IMODE(js.stat().st_mode) == 0o600
+    assert stat.S_IMODE(md.parent.stat().st_mode) == 0o700
+    text = md.read_text()
+    assert "- Assets scanned: 2" in text
+    assert "UNKNOWN (not indexed)" in text
+    assert "not a live reachability test" in text
+    assert "raw banner" not in js.read_text()
+
+
+def test_existing_report_file_permissions_are_tightened(tmp_path):
+    import stat
+
+    target = tmp_path / "report.md"
+    target.write_text("old")
+    target.chmod(0o644)
+    generate_markdown_report(_sample_scan_result(), target)
+    assert stat.S_IMODE(target.stat().st_mode) == 0o600

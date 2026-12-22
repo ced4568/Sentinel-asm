@@ -30,6 +30,8 @@ class RuntimeSettings:
     mode: str = DEFAULT_MODE
     http_host: str = DEFAULT_HTTP_HOST
     http_port: int = DEFAULT_HTTP_PORT
+    db_path: str | None = None  # SENTINEL_DB; live mode only, never opened in demo
+    stale_after_days: int = 30
 
     @property
     def is_demo(self) -> bool:
@@ -69,4 +71,26 @@ def load_runtime_settings(env: Mapping[str, str] | None = None) -> RuntimeSettin
         mode=parse_mode(source.get("SENTINEL_MODE")),
         http_host=host,
         http_port=parse_port(source.get("SENTINEL_HTTP_PORT")),
+        db_path=(source.get("SENTINEL_DB") or "").strip() or None,
+        stale_after_days=parse_positive_int(
+            source.get("SENTINEL_STALE_AFTER_DAYS"), "SENTINEL_STALE_AFTER_DAYS", 30
+        ),
     )
+
+
+def parse_positive_int(raw: str | None, name: str, default: int) -> int:
+    if raw is None or not raw.strip():
+        return default
+    try:
+        value = int(raw.strip())
+    except ValueError:
+        raise ConfigError(f"{name} must be a positive integer; got {raw!r}.") from None
+    if value < 1:
+        raise ConfigError(f"{name} must be a positive integer; got {raw!r}.")
+    return value
+
+
+def allow_documentation_addresses(env: Mapping[str, str] | None = None) -> bool:
+    """SENTINEL_ALLOW_DOC_ADDRESSES=1 admits RFC 5737/3849 addresses (tests and trials only)."""
+    source = os.environ if env is None else env
+    return (source.get("SENTINEL_ALLOW_DOC_ADDRESSES") or "").strip() == "1"

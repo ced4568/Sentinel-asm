@@ -4,19 +4,21 @@ A self-hosted attack surface management (ASM) tool built with Python. Sentinel a
 
 Sentinel is **passive**: it only reads Shodan's existing index. It never port-scans, probes or exploits anything. Shodan data shows what Shodan saw at some point, not a live reachability test or confirmed vulnerability.
 
-## What works today (v0.2.0)
+## What works today (v0.3.0)
 
-- Shodan host lookups for single IPv4/IPv6 addresses (configured targets or `--target`)
-- Per-service port, transport, product and version, plus Shodan-tagged CVE IDs
-- Markdown and JSON reports
-- Demo mode with bundled synthetic data (no API key, no network)
-- Minimal web front end: `GET /healthz` and a demo report page (`sentinel-web`)
+- Shodan host lookups for single IPv4/IPv6 addresses, with timeouts, bounded retries, rate limiting and an overall scan deadline
+- Per-service port, transport, product, version and *seen* time, plus Shodan-tagged CVE IDs with CVSS-based severity (or `unknown`)
+- Explicit per-asset state: observed, **unknown (not indexed)**, **unknown (lookup failed)**, and stale-data flags. Missing data is never reported as "no exposure"
+- Opt-in **inventory and scan history** in SQLite (`SENTINEL_DB`): authorization attestation, history, retention, purge, verified backup/restore, safe migrations. See [Data](docs/Data.md)
+- Markdown and JSON reports (owner-only files; raw banners never exported)
+- Demo mode with bundled synthetic data (no API key, no network, no database)
+- `sentinel-web`: `GET /healthz`, a demo report page, and a **read-only, loopback-only live history viewer**
 
 **Not supported yet:** hostnames and CIDR ranges as targets. Shodan's host lookup takes a single IP, so these currently produce a per-target error. Planned for v0.4.0.
 
 ## Planned (not implemented)
 
-Asset inventory and scan history (v0.3.0); policy checks, change detection, hostname/CIDR scope and certificate monitoring (v0.4.0); ntfy/Discord notifications (v0.5.0); Prometheus metrics and Grafana dashboards (v0.6.0); NetBox read-only reconciliation (v0.7.0); authentication (no later than v0.8.0). Config keys for these features exist in `config.example.yaml` but currently do nothing. See [`docs/Roadmap.md`](docs/Roadmap.md).
+Policy checks, change detection, hostname/CIDR scope and certificate monitoring (v0.4.0); ntfy/Discord notifications (v0.5.0); Prometheus metrics and Grafana dashboards (v0.6.0); NetBox read-only reconciliation (v0.7.0); authentication (no later than v0.8.0). Config keys for these features exist in `config.example.yaml` but currently do nothing. See [`docs/Roadmap.md`](docs/Roadmap.md).
 
 ## How it runs
 
@@ -50,7 +52,7 @@ python -m venv .venv && source .venv/bin/activate
 pip install -e .
 SENTINEL_MODE=demo sentinel-web
 # in another terminal:
-curl localhost:8080/healthz      # {"status": "ok", "version": "0.2.0"}
+curl localhost:8080/healthz      # {"status": "ok", "version": "0.3.0"}
 # then browse to http://localhost:8080/ for the HTML report ("DEMO — synthetic data" banner)
 ```
 
@@ -65,13 +67,14 @@ CLI equivalent: `sentinel scan --demo` writes `reports/demo-scan-<timestamp>.md`
 | Route | Purpose |
 |---|---|
 | `GET /healthz` | Load-balancer health check. Returns only `{"status": "ok", "version": "..."}` |
-| `GET /` | HTML attack-surface report. Synthetic report in demo mode. In live mode it shows a notice and never starts a scan |
+| `GET /` | HTML attack-surface report. Synthetic report in demo mode. In live mode it shows stored history from `SENTINEL_DB` read-only, and never starts a scan |
 
 **Security notes**
 
 - `sentinel-web` binds to `127.0.0.1` by default. Set `SENTINEL_HTTP_HOST=0.0.0.0` only inside a container or behind a load balancer or reverse proxy you control.
 - `/healthz` returns a fixed status and the package version. It never includes mode, configuration, keys, hostnames, IP addresses, file paths or environment values, and a test enforces this.
 - Web requests never start scans in either mode.
+- **Live mode** refuses to bind to anything but loopback and rejects requests whose `Host` header isn't the loopback address and port (DNS-rebinding protection). There is no authentication yet: use an SSH tunnel or a private overlay network for remote access, never a public reverse proxy.
 - Responses send `nosniff`, `DENY` framing, `no-referrer`, `no-store` and, for HTML, a restrictive Content-Security-Policy with no scripts.
 - The server is the Python standard library's `wsgiref` with threads. It is fine for demos and health checks. For production traffic, put it behind a reverse proxy or run the WSGI app (`sentinel.web:create_app`) under a production WSGI server.
 
@@ -90,6 +93,9 @@ More detail: [`docs/demo.md`](docs/demo.md).
 | [Roadmap](docs/Roadmap.md) | What's built, what's next |
 | [Development](docs/Development.md) | Contributing, testing, local dev setup |
 | [Demo mode](docs/demo.md) | Synthetic data, demo/live separation, web front end |
+| [Data](docs/Data.md) | Inventory, history states, schema, retention, backup/restore, report schema changes |
+| [Threat model](docs/ThreatModel.md) | Threats, controls and the tests that enforce them |
+| [Release v0.3.0](docs/Release-v0.3.0.md) | Release notes, upgrade steps, rollback, known limitations |
 | [Security policy](SECURITY.md) | Reporting vulnerabilities, supported versions |
 
 ## License

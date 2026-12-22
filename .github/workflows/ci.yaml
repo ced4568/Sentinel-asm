@@ -3,6 +3,8 @@ name: CI
 on:
   push:
   pull_request:
+    # ready_for_review: marking a draft ready runs PR CI without an empty commit.
+    types: [opened, synchronize, reopened, ready_for_review]
 
 # Least privilege: the workflow only needs to read the repository.
 permissions:
@@ -37,6 +39,7 @@ jobs:
       - run: uv run --no-sync ruff format --check .
       - run: uv run --no-sync mypy src
       - run: uv run --no-sync pytest --cov=sentinel --cov-report=term-missing
+      - run: SENTINEL=.venv/bin/sentinel scripts/restore-drill.sh
 
   audit:
     name: dependency audit
@@ -89,6 +92,8 @@ jobs:
           python-version: "3.12"
       - run: scripts/reproducible-build.sh --test
       - run: cat dist/SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
+      - name: SBOM and licence inventory (fails on a non-allowlisted licence)
+        run: scripts/sbom.sh && cat dist/THIRD_PARTY_LICENSES.md >> "$GITHUB_STEP_SUMMARY"
 
   docker:
     name: docker build (non-root check)

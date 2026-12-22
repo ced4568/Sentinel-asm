@@ -16,6 +16,12 @@ netbox:
   url: "https://netbox.example.com"
   # token is read from NETBOX_TOKEN in .env, not from this file
 
+# Scan history (used when SENTINEL_DB / --db is set; see docs/Data.md)
+history:
+  retention_days: 365        # scans older than this are pruned after each saved scan
+  stale_after_days: 30       # provider data older than this is flagged STALE
+  scan_deadline_seconds: 900 # overall limit for one scan run
+
 # Report output
 reports:
   output_dir: "./reports"
