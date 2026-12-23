@@ -16,7 +16,7 @@ from typing import Any
 import click
 import yaml
 
-from sentinel import clock, store
+from sentinel import clock, edges, store
 from sentinel.config import ConfigError, ReportsConfig, load_config
 from sentinel.demo import DEMO_BANNER, DemoDataError, load_demo_scan
 from sentinel.exposure import ExposureSummary, evaluate_scan, unusable_reason
@@ -25,6 +25,7 @@ from sentinel.reports import generate_json_report, generate_markdown_report
 from sentinel.scope import (
     DNS_TIMEOUT_SECONDS,
     MAX_LOOKUPS_PER_SCAN,
+    IPAddress,
     ScopeError,
     expand_cidr,
     parse_hostname,
@@ -335,20 +336,36 @@ def _inventory_targets(
         except ScopeError as exc:
             extra.append(Finding("dns_error", entry.value, str(exc), "warning"))
             continue
-        outside = [str(ip) for ip in resolved if str(ip) not in targets]
-        if outside:
-            extra.append(
-                Finding(
-                    "dns_out_of_scope",
-                    entry.value,
-                    f"resolves to {', '.join(outside)}, outside the authorized inventory; "
-                    "not looked up",
-                    "high",
-                )
-            )
+        extra.extend(
+            _dns_scope_findings(entry.value, [ip for ip in resolved if str(ip) not in targets])
+        )
         if not resolved:
             extra.append(Finding("dns_error", entry.value, "no addresses resolved", "warning"))
     return sorted(targets, key=lambda a: (parse_ip(a).version, int(parse_ip(a)))), extra
+
+
+def _dns_scope_findings(name: str, outside: list[IPAddress]) -> list[Finding]:
+    """One `dns_out_of_scope` finding per answer class: other (high), non-public (low), edge (info).
+
+    Severity is for the report only; none of these addresses is looked up.
+    """
+    groups: dict[str, list[str]] = {}
+    for ip in outside:
+        groups.setdefault(edges.classify(ip), []).append(str(ip))
+    found = []
+    if other := groups.pop("other", []):
+        detail = f"resolves to {', '.join(other)}, outside the authorized inventory; not looked up"
+        found.append(Finding("dns_out_of_scope", name, detail, "high"))
+    if private := groups.pop("non-public", []):
+        detail = f"publishes non-public address(es) {', '.join(private)} in DNS; not looked up"
+        found.append(Finding("dns_out_of_scope", name, detail, "low"))
+    for cls, ips in sorted(groups.items()):
+        detail = (
+            f"resolves to the {cls.removeprefix('edge:')} shared provider edge "
+            f"({', '.join(ips)}); expected for a proxied or hosted name; not looked up"
+        )
+        found.append(Finding("dns_out_of_scope", name, detail, "info"))
+    return found
 
 
 def _scan_inventory(

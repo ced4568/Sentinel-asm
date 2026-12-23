@@ -8,7 +8,14 @@ Releases are git tags only; nothing is published to PyPI or a container registry
 
 ## [Unreleased]
 
-## [0.4.2] - Unreleased
+## [0.4.3] - Unreleased
+
+Report-noise patch from the first live pilot scan. No schema change, no new dependencies, no change to what is looked up. See [docs/Release-v0.4.3.md](docs/Release-v0.4.3.md).
+
+### Changed
+- `dns_out_of_scope` severity now depends on the answer. An answer on a known shared provider edge (Cloudflare, Vercel, GitHub Pages) is **info**. A private, CGNAT/overlay, loopback, link-local or ULA answer is **low** ("publishes non-public address(es) ... in DNS"). Any other answer stays **high**. A name with mixed answers gets one finding per class, so an unexpected origin is never hidden behind a proxy answer. In the first pilot scan this turned 60 high lines into 55 info, 4 low and 1 high.
+
+## [0.4.2] - 2026-12-23
 
 Runtime patch from the first pilot dry run. No schema change, no new dependencies, no change to scanning, scope or reports. See [docs/Release-v0.4.2.md](docs/Release-v0.4.2.md).
 
