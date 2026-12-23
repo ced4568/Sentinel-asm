@@ -20,7 +20,7 @@ from sentinel import clock, store
 from sentinel.config import ConfigError, ReportsConfig, load_config
 from sentinel.demo import DEMO_BANNER, DemoDataError, load_demo_scan
 from sentinel.exposure import ExposureSummary, evaluate_scan, unusable_reason
-from sentinel.models import Finding, ScanResult
+from sentinel.models import STATE_ERROR, Finding, ScanResult
 from sentinel.reports import generate_json_report, generate_markdown_report
 from sentinel.scope import (
     DNS_TIMEOUT_SECONDS,
@@ -40,12 +40,42 @@ logger = logging.getLogger("sentinel.cli")
 DB_HELP = "SQLite database for inventory and history (or set SENTINEL_DB)."
 
 
+# Exit codes: 0 scan ran (some assets may be UNKNOWN), 1 error before or after the
+# scan (config, key, scope, report write), 2 command-line usage (click), 3 the scan
+# ran but every lookup failed, so nothing usable was observed.
+EXIT_SCAN_FAILED = 3
+
+
 def _configure_logging(config_path: Path) -> None:
-    if config_path.exists():
+    if not config_path.exists():
+        logging.basicConfig(level=logging.INFO)
+        return
+    try:
         with config_path.open() as f:
             logging.config.dictConfig(yaml.safe_load(f))
-    else:
-        logging.basicConfig(level=logging.INFO)
+    except (OSError, ValueError) as exc:
+        # e.g. a file handler on a read-only filesystem: log to the console instead
+        # of crashing before the scan starts.
+        logging.basicConfig(level=logging.INFO, force=True)
+        click.echo(
+            f"Warning: {config_path} could not be applied ({exc}); logging to the console.",
+            err=True,
+        )
+
+
+def _scan_failed(result: ScanResult) -> bool:
+    """True when the scan ran but every asset lookup errored (same rule as store.save_scan)."""
+    return bool(result.statuses) and all(s.state == STATE_ERROR for s in result.statuses)
+
+
+def _exit_if_failed(result: ScanResult) -> None:
+    if _scan_failed(result):
+        click.echo(
+            f"Scan failed: every lookup errored; nothing usable was observed "
+            f"(exit {EXIT_SCAN_FAILED}).",
+            err=True,
+        )
+        raise SystemExit(EXIT_SCAN_FAILED)
 
 
 def _resolve_cli_mode(demo_flag: bool) -> str:
@@ -84,6 +114,26 @@ def _write_reports(
     exposure: ExposureSummary | None = None,
 ) -> None:
     out_dir = Path(reports.output_dir)
+    try:
+        _write_report_files(result, reports, out_dir, prefix, banner, stale_after_days, exposure)
+    except OSError as exc:
+        raise click.ClickException(
+            f"Cannot write the report to {out_dir}: {exc.strerror or exc}. "
+            "Point reports.output_dir at a writable directory (in a read-only container, "
+            "mount a volume or tmpfs there). Scan history, if a database is in use, "
+            "was already saved."
+        ) from exc
+
+
+def _write_report_files(
+    result: ScanResult,
+    reports: ReportsConfig,
+    out_dir: Path,
+    prefix: str,
+    banner: str | None,
+    stale_after_days: int,
+    exposure: ExposureSummary | None,
+) -> None:
     timestamp = result.started_at.strftime("%Y%m%d-%H%M%S")
     if reports.format in ("markdown", "both"):
         path = generate_markdown_report(
@@ -112,6 +162,7 @@ def _run_demo(targets: tuple[str, ...], dry_run: bool) -> None:
     click.echo(f"Demo: {len(result.hosts)} host(s), {len(result.findings)} finding(s).")
     if dry_run:
         click.echo("--dry-run set, no report written.")
+        _exit_if_failed(result)
         return
     _write_reports(result, ReportsConfig(), prefix="demo-scan", banner=DEMO_BANNER)
 
@@ -179,6 +230,7 @@ def _run_live(
 
     if dry_run:
         click.echo("--dry-run set, no report written.")
+        _exit_if_failed(result)
         return
 
     if exposure is not None:
@@ -193,6 +245,7 @@ def _run_live(
         stale_after_days=cfg.history.stale_after_days,
         exposure=exposure,
     )
+    _exit_if_failed(result)
 
 
 def _require_in_scope(
