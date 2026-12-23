@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "sentinel-asm"
-version = "0.4.2"
+version = "0.4.3"
 description = "Passive, self-hosted attack surface management using Shodan's index"
 readme = "README.md"
 license = { text = "MIT" }
