@@ -8,7 +8,18 @@ Releases are git tags only; nothing is published to PyPI or a container registry
 
 ## [Unreleased]
 
-## [0.4.1] - Unreleased
+## [0.4.2] - Unreleased
+
+Runtime patch from the first pilot dry run. No schema change, no new dependencies, no change to scanning, scope or reports. See [docs/Release-v0.4.2.md](docs/Release-v0.4.2.md).
+
+### Changed
+- `sentinel scan` exits **3** when the scan ran but every lookup failed (no network, provider outage, bad key). The scan is still saved as `failed` and its report is still written. Partial scans still exit 0 and report UNKNOWN assets. Exit codes are now documented (0 ran, 1 error, 2 usage, 3 scan failed).
+
+### Fixed
+- A report directory that can't be written (e.g. a read-only container) gives a one-line error instead of a traceback, and saved history is kept.
+- A logging config that can't be applied (e.g. a file handler on a read-only filesystem) no longer stops the scan; Sentinel warns and logs to the console.
+
+## [0.4.1] - 2026-12-22
 
 Hardening patch. No schema change and no new dependencies. See [docs/Release-v0.4.1.md](docs/Release-v0.4.1.md) and [docs/ThreatModel.md](docs/ThreatModel.md) (T23–T25).
 
