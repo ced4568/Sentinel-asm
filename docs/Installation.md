@@ -43,6 +43,33 @@ docker run --rm \
 
 The image runs as an unprivileged user (uid 10001). Make sure the host `reports/` directory is writable by that uid, for example `mkdir -p reports && sudo chown 10001 reports`. Try it without a key: `docker run --rm sentinel-asm scan --demo --dry-run`.
 
+### Read-only root filesystem
+
+The image runs with `--read-only` as long as the paths Sentinel writes are mounted:
+
+```bash
+docker run --rm --read-only --tmpfs /tmp \
+  --env-file .env \
+  -v "$(pwd)/config/config.yaml:/app/config/config.yaml:ro" \
+  -v "$(pwd)/reports:/app/reports" \
+  -v sentinel-data:/data -e SENTINEL_DB=/data/sentinel.db \
+  sentinel-asm scan
+```
+
+- Reports go to `reports.output_dir` (`/app/reports`). If it isn't writable, the scan stops with a clear error. History already saved to the database is kept.
+- The shipped `config/logging.yaml` also writes `sentinel.log` in the working directory. On a read-only filesystem Sentinel prints a warning and logs to the console instead. Mount a writable file at `/app/sentinel.log`, or your own logging config, to keep a log file.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | The scan ran. Some assets may still be UNKNOWN; check the summary. |
+| 1 | Error before or after the scan: config, API key, scope, database or report write. |
+| 2 | Command-line usage error. |
+| 3 | The scan ran but every lookup failed (no network, provider outage, bad key). It is saved as `failed` and its report is written. |
+
+Schedulers should alert on any non-zero exit.
+
 ## Verify
 
 ```bash
