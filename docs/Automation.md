@@ -35,6 +35,8 @@ WantedBy=timers.target
 sudo systemctl enable --now sentinel.timer
 ```
 
+Since v0.4.2 a scan in which every lookup failed exits 3, so the unit shows as failed and `systemctl --failed`, `OnFailure=` or node_exporter's systemd collector can alert on it. A partial scan exits 0; read its UNKNOWN count in the journal. All exit codes are listed in [Installation](Installation.md#exit-codes).
+
 ## cron
 
 ```
