@@ -8,7 +8,14 @@ Releases are git tags only; nothing is published to PyPI or a container registry
 
 ## [Unreleased]
 
-## [0.4.3] - Unreleased
+## [0.4.4] - Unreleased
+
+Edge-list refresh from the second pilot scan. No schema change, no new dependencies, no change to what is looked up. See [docs/Release-v0.4.4.md](docs/Release-v0.4.4.md).
+
+### Changed
+- Vercel edge ranges now include `216.150.1.0/24` and `216.150.16.0/24` (ARIN: Vercel, Inc.). Hostnames hosted on Vercel that resolve there are **info**, not **high**.
+
+## [0.4.3] - 2026-12-23
 
 Report-noise patch from the first live pilot scan. No schema change, no new dependencies, no change to what is looked up. See [docs/Release-v0.4.3.md](docs/Release-v0.4.3.md).
 

@@ -17,8 +17,9 @@ SHARED_EDGES = {
         "2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32 2405:8100::/32 "
         "2a06:98c0::/29 2c0f:f248::/32"
     ),
-    # Vercel publishes no full list; these are its documented apex/anycast ranges.
-    "Vercel": "76.76.21.0/24 216.198.79.0/24 64.29.17.0/24",
+    # Vercel publishes no full list: documented apex/anycast ranges plus the
+    # 216.150.1.0/24 and 216.150.16.0/24 blocks (ARIN VERCEL-09 and VERCEL-08).
+    "Vercel": "76.76.21.0/24 216.198.79.0/24 64.29.17.0/24 216.150.1.0/24 216.150.16.0/24",
     "GitHub Pages": "185.199.108.0/22 2606:50c0:8000::/46",
 }
 _EDGE_NETS = [
